@@ -6,11 +6,12 @@ struct ListenerAvatar: View {
     let profile: ListenerProfile?
     let fallback: String
     let size: CGFloat
+    var discordAvatar: Data? = nil
 
     var body: some View {
         Circle().fill(Theme.accent.opacity(0.18))
             .overlay {
-                if let bytes = profile?.avatarBytes {
+                if let bytes = discordAvatar ?? profile?.avatarBytes {
                     MotionImage(data: bytes)
                 } else {
                     Text(fallback).font(.headline.weight(.bold)).foregroundStyle(Theme.accent)
@@ -32,7 +33,8 @@ struct ListenerProfileSettings: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ListenerAvatar(profile: sync.profile, fallback: name.first.map { String($0).uppercased() } ?? "♪", size: 48)
+            ListenerAvatar(profile: sync.profile, fallback: name.first.map { String($0).uppercased() } ?? "♪",
+                           size: 48, discordAvatar: sync.discordAvatar)
             TextField("Ник", text: $name)
                 .textInputAutocapitalization(.never)
                 .submitLabel(.done)

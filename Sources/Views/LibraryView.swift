@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @ObservedObject private var downloads = Downloads.shared
+    @ObservedObject private var sync = DeviceSync.shared
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var account: YTAccount
     @State private var naming = false
@@ -67,6 +68,20 @@ struct LibraryView: View {
                             }
                             .padding(.horizontal, 16)
                         }
+                    }
+                    if !sync.sharedPlaylists.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Общие плейлисты").font(.title3.weight(.bold)).foregroundStyle(Theme.ink)
+                            LazyVStack(spacing: 4) {
+                                ForEach(sync.sharedPlaylists) { playlist in
+                                    NavigationLink {
+                                        SharedAccountPlaylistView(playlistID: playlist.id)
+                                    } label: { playlistRow(playlist) }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
                     }
                     if let note {
                         Text(note).font(.footnote).foregroundStyle(Theme.accent).padding(.horizontal, 16)
@@ -166,6 +181,17 @@ struct LibraryView: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+}
+
+private struct SharedAccountPlaylistView: View {
+    @ObservedObject private var sync = DeviceSync.shared
+    let playlistID: String
+
+    var body: some View {
+        let playlist = sync.sharedPlaylists.first { $0.id == playlistID }
+        TrackListView(title: playlist?.name ?? "Общий плейлист", tracks: playlist?.tracks ?? [],
+                      empty: playlist == nil ? "Плейлист больше недоступен." : "В этом плейлисте пока нет треков.")
     }
 }
 

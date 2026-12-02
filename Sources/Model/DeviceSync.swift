@@ -21,6 +21,9 @@ final class DeviceSync: ObservableObject {
     private static let guestKey = "sync.continueAsGuest"
 
     @Published private(set) var profile: ListenerProfile?
+    @Published private(set) var community: OnlineAccount.Community?
+    @Published private(set) var discordAvatar: Data?
+    @Published private(set) var sharedPlaylists: [Playlist] = []
     @Published private(set) var paired = false
     @Published private(set) var onlineUsername: String?
     @Published private(set) var needsAccount = true
@@ -65,6 +68,8 @@ final class DeviceSync: ObservableObject {
     private var scheduledOnlineSync: Task<Void, Never>?
     private var onlineChangesPending = false
     private var onlineAllowedAt = 0.0
+    private var onlineExtrasVersion = 0
+    private var avatarRevision: String?
     private var journalURL: URL {
         let name = online.map { "\($0.identity).json" } ?? "lan-sync.json"
         return folder.appendingPathComponent(name)
@@ -76,7 +81,13 @@ final class DeviceSync: ObservableObject {
         if profile == nil, let name = UserDefaults.standard.string(forKey: "profile.name"), !name.isEmpty {
             profile = ListenerProfile(name: name, avatar: nil)
         }
-        online = OnlineAccount.load()
+        if let stored = OnlineAccount.load() {
+            do {
+                online = try migrateOnline(stored)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
         onlineUsername = online?.username
         needsAccount = online == nil && !UserDefaults.standard.bool(forKey: Self.guestKey)
         key = PairingKey.read()
@@ -85,6 +96,23 @@ final class DeviceSync: ObservableObject {
             desktopAddress = UserDefaults.standard.string(forKey: Self.addressKey(key)).flatMap(DesktopAddress.init)
         }
         restoreJournal()
+    }
+
+    private func migrateOnline(_ stored: OnlineAccount) throws -> OnlineAccount {
+        let current = try stored.movedToCurrentServer()
+        guard current != stored else { return current }
+        let source = folder.appendingPathComponent("\(stored.identity).json")
+        let destination = folder.appendingPathComponent("\(current.identity).json")
+        if !FileManager.default.fileExists(atPath: destination.path),
+           FileManager.default.fileExists(atPath: source.path) {
+            var previous = try JSONDecoder().decode(Journal.self, from: Data(contentsOf: source))
+            if previous.server == stored.identity {
+                previous.server = current.identity
+            }
+            try save(previous, to: destination)
+        }
+        try current.save()
+        return current
     }
 
     private func restoreJournal() {
@@ -96,7 +124,21 @@ final class DeviceSync: ObservableObject {
 
     func authenticateOnline(username: String, password: String, registering: Bool) async throws {
         let account = try await OnlineAccount.authenticate(username: username, password: password, registering: registering)
+        try installOnline(account)
+    }
+
+    func beginDiscord(linking: Bool) async throws -> OnlineAccount.DiscordFlow {
+        if linking {
+            guard let online else { throw OnlineAccount.Failure.expired }
+            return try await OnlineAccount.beginDiscord(linking: online)
+        }
+        guard online == nil else { throw CancellationError() }
+        return try await OnlineAccount.beginDiscord()
+    }
+
+    func installOnline(_ account: OnlineAccount) throws {
         try Task.checkCancellation()
+        guard online == nil else { throw CancellationError() }
         try account.save()
         setOnline(account)
         schedule()
@@ -130,6 +172,10 @@ final class DeviceSync: ObservableObject {
         onlineChangesPending = false
         onlineAllowedAt = 0
         online = account
+        community = nil
+        discordAvatar = nil
+        avatarRevision = nil
+        sharedPlaylists = []
         onlineUsername = account?.username
         needsAccount = account == nil
         restoreJournal()
@@ -224,17 +270,44 @@ final class DeviceSync: ObservableObject {
         scheduleOnlineChanges()
     }
 
+    func refreshOnlineExtras() async {
+        guard let account = online else { return }
+        onlineExtrasVersion += 1
+        let version = onlineExtrasVersion
+        async let profile = try? account.community()
+        async let playlists = try? account.sharedPlaylists()
+        let (received, lists) = await (profile, playlists)
+        guard online == account, onlineExtrasVersion == version, !Task.isCancelled else { return }
+        if let lists { sharedPlaylists = lists }
+        guard let received else { return }
+        community = received
+        let revision = received.identity.discordAvatar
+        guard revision != avatarRevision else { return }
+        discordAvatar = nil
+        avatarRevision = nil
+        guard let revision,
+              let bytes = try? await account.discordAvatar(for: received.identity),
+              online == account, onlineExtrasVersion == version, !Task.isCancelled else { return }
+        discordAvatar = bytes
+        avatarRevision = revision
+    }
+
     func followOnlineEvents() async {
         guard let account = online else { return }
+        let extras = Task { await refreshOnlineExtras() }
+        defer { extras.cancel() }
         let device = journal.device
         var delay = 1
         while !Task.isCancelled && online == account {
             do {
-                try await account.receiveUpdates(device: device) {
+                try await account.receiveUpdates(device: device, changed: {
                     guard self.online == account, !Task.isCancelled else { return }
                     delay = 1
                     self.onlineChanged()
-                }
+                }, socialChanged: {
+                    guard self.online == account, !Task.isCancelled else { return }
+                    Task { await self.refreshOnlineExtras() }
+                })
             } catch OnlineAccount.Failure.expired {
                 if !Task.isCancelled { expireOnline(account) }
                 return

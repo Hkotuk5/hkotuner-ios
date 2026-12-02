@@ -3,7 +3,7 @@ import Foundation
 import Security
 
 struct OnlineAccount: Codable, Equatable {
-    private static let serverAddress = "https://146.103.57.133"
+    private static let serverAddress = "https://api.hkot.uk"
     let server: URL
     let username: String
     private let token: String
@@ -11,6 +11,90 @@ struct OnlineAccount: Codable, Equatable {
     var identity: String {
         let hash = SHA256.hash(data: Data("\(server.absoluteString)|\(username.lowercased())".utf8))
         return "online-" + hash.prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func movedToCurrentServer() throws -> Self {
+        let current = try Self.endpoint(Self.serverAddress)
+        if server == current { return self }
+        // Only migrate credentials from the server shipped in the previous release.
+        let previous = SHA256.hash(data: Data(server.absoluteString.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        guard previous == "69a27f8ab3a1d85487bfdcdf0dbf3b8d5c27b7238e66bd605a9e97f41f9ab073" else { throw Failure.expired }
+        return Self(server: current, username: username, token: token)
+    }
+
+    struct DiscordProfile: Decodable, Equatable {
+        let username: String
+        let displayName: String
+
+        enum CodingKeys: String, CodingKey {
+            case username
+            case displayName = "display_name"
+        }
+
+        var caption: String {
+            displayName == username ? "@\(username)" : "\(displayName) · @\(username)"
+        }
+    }
+
+    struct DiscordFlow {
+        let url: URL
+        fileprivate let state: String
+        fileprivate let proof: String
+        let expiresAt: TimeInterval
+    }
+
+    enum DiscordResult {
+        case pending, ready(DiscordProfile), linked, signedIn(OnlineAccount), unlinked
+    }
+
+    struct Community: Decodable, Equatable {
+        struct Identity: Decodable, Equatable {
+            let id: String
+            let name: String
+            let discordAvatar: String?
+
+            enum CodingKeys: String, CodingKey {
+                case id, name
+                case discordAvatar = "discord_avatar"
+            }
+        }
+
+        let identity: Identity
+        let discordProfile: DiscordProfile?
+        let canLinkDiscord: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case identity
+            case discordProfile = "discord_profile"
+            case canLinkDiscord = "can_link_discord"
+        }
+    }
+
+    private struct DiscordAuthorization: Decodable {
+        let url: URL
+        let state: String
+    }
+
+    private struct DiscordStartReply: Decodable {
+        let authorization: DiscordAuthorization
+        let proof: String
+    }
+
+    private struct DiscordRequest: Encodable {
+        let state: String
+        let confirm: Bool
+    }
+
+    private struct DiscordReply: Decodable {
+        let status: String
+        let profile: DiscordProfile?
+        let username: String?
+        let token: String?
+    }
+
+    private struct Social: Decodable {
+        let playlists: [Playlist]
     }
 
     private struct Credentials: Encodable {
@@ -34,6 +118,10 @@ struct OnlineAccount: Codable, Equatable {
         case invalidAddress
         case tooLarge
         case tooManyDevices
+        case discordExpired
+        case discordCancelled
+        case discordUnavailable
+        case discordConflict
 
         var errorDescription: String? {
             switch self {
@@ -47,6 +135,10 @@ struct OnlineAccount: Codable, Equatable {
             case .invalidAddress: return "Неверный HTTPS-адрес сервера"
             case .tooLarge: return "Слишком много данных для одной синхронизации"
             case .tooManyDevices: return "Достигнут лимит устройств этого аккаунта"
+            case .discordExpired: return "Время подтверждения Discord истекло. Попробуй ещё раз."
+            case .discordCancelled: return "Авторизация Discord отменена."
+            case .discordUnavailable: return "Не удалось связаться с Discord. Попробуй ещё раз."
+            case .discordConflict: return "Этот Discord уже привязан к другому аккаунту hkotuner."
             }
         }
     }
@@ -94,8 +186,83 @@ struct OnlineAccount: Codable, Equatable {
         let body = try JSONEncoder().encode(Credentials(username: username, password: password))
         let data = try await send(registering ? "register" : "login", server: url, token: nil, body: body)
         let reply = try JSONDecoder().decode(Login.self, from: data)
-        guard reply.token.utf8.count == 43, !reply.username.isEmpty else { throw Failure.server }
-        return Self(server: url, username: reply.username, token: reply.token)
+        return try session(server: url, username: reply.username, token: reply.token)
+    }
+
+    private static func session(server: URL, username: String, token: String) throws -> Self {
+        guard !username.isEmpty, validProof(token) else { throw Failure.server }
+        return Self(server: server, username: username, token: token)
+    }
+
+    private static func validProof(_ value: String) -> Bool {
+        value.utf8.count == 43 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }
+    }
+
+    static func isDiscordAuthorization(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "discord.com" && url.path == "/oauth2/authorize"
+            && url.user == nil && url.password == nil && url.port == nil && url.fragment == nil
+    }
+
+    static func beginDiscord(linking account: Self? = nil) async throws -> DiscordFlow {
+        let server = try endpoint(serverAddress)
+        let expiresAt = ProcessInfo.processInfo.systemUptime + 300
+        let start: DiscordStartReply
+        if let account {
+            guard account.server == server else { throw Failure.expired }
+            let data = try await request("discord/link", server: server, token: account.token, method: "POST")
+            start = DiscordStartReply(authorization: try JSONDecoder().decode(DiscordAuthorization.self, from: data),
+                                      proof: account.token)
+        } else {
+            let data = try await request("discord/login", server: server, method: "POST")
+            start = try JSONDecoder().decode(DiscordStartReply.self, from: data)
+        }
+        let authorization = start.authorization
+        guard isDiscordAuthorization(authorization.url), validProof(start.proof), validProof(authorization.state)
+        else { throw Failure.discordUnavailable }
+        return DiscordFlow(url: authorization.url, state: authorization.state, proof: start.proof, expiresAt: expiresAt)
+    }
+
+    static func finishDiscord(_ flow: DiscordFlow, confirm: Bool) async throws -> DiscordResult {
+        guard ProcessInfo.processInfo.systemUptime < flow.expiresAt else { throw Failure.discordExpired }
+        let server = try endpoint(serverAddress)
+        let body = try JSONEncoder().encode(DiscordRequest(state: flow.state, confirm: confirm))
+        let data = try await request("discord/finish", server: server, token: flow.proof, body: body, method: "POST")
+        let reply = try JSONDecoder().decode(DiscordReply.self, from: data)
+        switch reply.status {
+        case "pending": return .pending
+        case "ready":
+            guard let profile = reply.profile else { throw Failure.discordUnavailable }
+            return .ready(profile)
+        case "linked": return .linked
+        case "signed_in":
+            guard let username = reply.username, let token = reply.token else { throw Failure.discordUnavailable }
+            return .signedIn(try session(server: server, username: username, token: token))
+        case "unlinked": return .unlinked
+        case "declined": throw Failure.discordCancelled
+        case "conflict": throw Failure.discordConflict
+        default: throw Failure.discordUnavailable
+        }
+    }
+
+    func community() async throws -> Community {
+        let data = try await Self.request("community", server: server, token: token)
+        return try JSONDecoder().decode(Community.self, from: data)
+    }
+
+    func discordAvatar(for identity: Community.Identity) async throws -> Data? {
+        guard let revision = identity.discordAvatar else { return nil }
+        let data = try await Self.request("community/discord/avatar", server: server, token: token,
+            query: [URLQueryItem(name: "id", value: identity.id), URLQueryItem(name: "revision", value: revision)],
+            maximumBytes: 96 * 1024)
+        guard data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw Failure.server }
+        return data
+    }
+
+    func sharedPlaylists() async throws -> [Playlist] {
+        let data = try await Self.request("social", server: server, token: token)
+        return try JSONDecoder().decode(Social.self, from: data).playlists
     }
 
     func exchange(_ payload: Data) async throws -> Data {
@@ -104,7 +271,7 @@ struct OnlineAccount: Codable, Equatable {
     }
 
     @MainActor
-    func receiveUpdates(device: String, changed: () -> Void) async throws {
+    func receiveUpdates(device: String, changed: () -> Void, socialChanged: () -> Void) async throws {
         let endpoint = server.appendingPathComponent("v1").appendingPathComponent("sync").appendingPathComponent("events")
         guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { throw Failure.server }
         components.queryItems = [URLQueryItem(name: "device", value: device)]
@@ -123,6 +290,7 @@ struct OnlineAccount: Codable, Equatable {
             try Task.checkCancellation()
             if line == "data: expired" { throw Failure.expired }
             if line == "data: sync" { changed() }
+            if line == "data: social" { socialChanged() }
         }
     }
 
@@ -137,15 +305,42 @@ struct OnlineAccount: Codable, Equatable {
     }
 
     private static func send(_ action: String, server: URL, token: String?, body: Data?) async throws -> Data {
-        var request = URLRequest(url: server.appendingPathComponent("v1").appendingPathComponent(action))
-        request.httpMethod = "POST"
-        if action == "playback" { request.timeoutInterval = 8 }
+        try await request(action, server: server, token: token, body: body, method: "POST")
+    }
+
+    private static func request(_ action: String, server: URL, token: String? = nil, body: Data? = nil,
+                                query: [URLQueryItem] = [], method: String = "GET",
+                                maximumBytes: Int? = nil) async throws -> Data {
+        let endpoint = action.split(separator: "/").reduce(server.appendingPathComponent("v1")) {
+            $0.appendingPathComponent(String($1))
+        }
+        guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { throw Failure.server }
+        if !query.isEmpty { parts.queryItems = query }
+        guard let url = parts.url else { throw Failure.server }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if action == "playback" || action.hasPrefix("discord/") { request.timeoutInterval = 8 }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
-        let (data, response) = try await http.data(for: request)
+        let data: Data
+        let response: URLResponse
+        if let maximumBytes {
+            let (stream, reply) = try await http.bytes(for: request)
+            response = reply
+            var received = Data()
+            if (reply as? HTTPURLResponse)?.statusCode == 200 {
+                for try await byte in stream {
+                    guard received.count < maximumBytes else { throw Failure.tooLarge }
+                    received.append(byte)
+                }
+            }
+            data = received
+        } else {
+            (data, response) = try await http.data(for: request)
+        }
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw Failure.server }
         switch status {
         case 200, 204: return data
@@ -156,6 +351,9 @@ struct OnlineAccount: Codable, Equatable {
             if code == "weak_password" { throw Failure.weakPassword }
             throw HKError("Проверь логин и пароль")
         case 401: throw token == nil ? Failure.credentials : Failure.expired
+        case 404 where action == "discord/finish": throw Failure.discordExpired
+        case 404 where action == "discord/login" || action == "discord/link": throw Failure.discordUnavailable
+        case 503 where action == "discord/login" || action == "discord/link": throw Failure.discordUnavailable
         case 404 where action == "register": throw HKError("Для регистрации обнови сервер hkotuner.")
         case 404 where action == "playback":
             if let error = try? JSONDecoder().decode([String: String].self, from: data),

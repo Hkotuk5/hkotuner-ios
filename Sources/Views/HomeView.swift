@@ -93,7 +93,7 @@ struct HomeView: View {
             }
             Spacer()
             NavigationLink { SettingsView() } label: {
-                ListenerAvatar(profile: sync.profile, fallback: initial, size: 44)
+                ListenerAvatar(profile: sync.profile, fallback: initial, size: 44, discordAvatar: sync.discordAvatar)
             }
             .accessibilityLabel("Настройки и профиль")
         }
