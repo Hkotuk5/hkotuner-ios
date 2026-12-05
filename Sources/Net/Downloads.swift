@@ -9,7 +9,7 @@ enum YouTubeDownloadBlock: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .verificationRequired:
-            return "YouTube требует подтверждение и не разрешает скачивание. Для прослушивания онлайн открой «Плеер YouTube» в настройках."
+            return "YouTube запросил подтверждение и не отдал файл для скачивания."
         case .rateLimited:
             return "YouTube временно ограничил скачивание. Попробуй позже."
         }
@@ -98,12 +98,56 @@ final class Downloads: ObservableObject {
     }
 
     func keep(_ track: Track, youtubeBlock: YouTubeDownloadBlock? = nil) async throws {
+        guard Self.supports(track) else { return }
+        try await runTransfer(for: track) { [self] in
+            try await fetch(track, youtubeBlock: youtubeBlock)
+        }
+    }
+
+    func keepFile(_ file: URL, for track: Track) async throws {
+        let format = file.pathExtension.lowercased()
+        guard file.isFileURL, Self.offlineAudioFormats.contains(format) else {
+            throw HKError("Выбери аудиофайл, например MP3, M4A, WAV или FLAC.")
+        }
+        try await runTransfer(for: track) { [self] in
+            let scoped = file.startAccessingSecurityScopedResource()
+            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+            try saveFile(file, for: track, format: format, move: false)
+        }
+    }
+
+    func keepFromLink(_ link: String, for track: Track) async throws {
+        let url = try Self.offlineAudioURL(link)
+        try await runTransfer(for: track) { [self] in
+            try await fetchAudioFile(url, for: track, format: url.pathExtension.lowercased(), fromYouTube: false)
+        }
+    }
+
+    private static let offlineAudioFormats = LocalFiles.extensions.subtracting(["mp4"])
+
+    static func offlineAudioURL(_ link: String) throws -> URL {
+        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: text), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil else {
+            throw HKError("Нужна прямая HTTPS-ссылка на аудиофайл.")
+        }
+        parts.scheme = "https"
+        parts.fragment = nil
+        guard let url = parts.url, offlineAudioFormats.contains(url.pathExtension.lowercased()) else {
+            throw HKError("Вставь ссылку на сам аудиофайл, а не на страницу песни.")
+        }
+        return url
+    }
+
+    private func runTransfer(for track: Track, operation: @escaping @MainActor () async throws -> Void) async throws {
         await restoration?.value
         try Task.checkCancellation()
-        guard Self.supports(track), source(for: track) == nil,
-              !activeTracks.contains(where: { $0.id == track.id }) else { return }
+        guard source(for: track) == nil else { return }
+        guard !activeTracks.contains(where: { $0.id == track.id }) else {
+            throw HKError("Эта песня уже скачивается.")
+        }
         activeTracks.append(track)
-        let transfer = Task { try await fetch(track, youtubeBlock: youtubeBlock) }
+        let transfer = Task { try await operation() }
         transfers[track.id] = transfer
         defer {
             transfers[track.id] = nil
@@ -144,12 +188,12 @@ final class Downloads: ObservableObject {
                 var stream: URL?
                 do {
                     if let file = cached {
-                        try await saveFile(file, for: track, format: "m4a", move: false)
+                        try saveFile(file, for: track, format: "m4a", move: false)
                         return
                     }
                     switch try await AudioCache.shared.playable(videoId: id, forOffline: true) {
                     case .file(let file):
-                        try await saveFile(file, for: track, format: "m4a", move: false)
+                        try saveFile(file, for: track, format: "m4a", move: false)
                         return
                     case .stream(let url, _):
                         stream = url
@@ -180,14 +224,18 @@ final class Downloads: ObservableObject {
         if remote.hls {
             try await downloadHLS(remote.url, track: track)
         } else {
-            let (temp, response) = try await URLSession.shared.download(from: remote.url)
-            defer { try? FileManager.default.removeItem(at: temp) }
-            if track.isYouTube, (response as? HTTPURLResponse)?.statusCode == 429 {
-                throw YouTubeDownloadBlock.rateLimited
-            }
-            try Self.validateFileResponse(response)
-            try await saveFile(temp, for: track, format: remote.format ?? "m4a", move: true)
+            try await fetchAudioFile(remote.url, for: track, format: remote.format ?? "m4a", fromYouTube: track.isYouTube)
         }
+    }
+
+    private func fetchAudioFile(_ url: URL, for track: Track, format: String, fromYouTube: Bool) async throws {
+        let (temp, response) = try await URLSession.shared.download(from: url)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        if fromYouTube, (response as? HTTPURLResponse)?.statusCode == 429 {
+            throw YouTubeDownloadBlock.rateLimited
+        }
+        try Self.validateFileResponse(response)
+        try saveFile(temp, for: track, format: format, move: true)
     }
 
     static func validateFileResponse(_ response: URLResponse) throws {
@@ -199,9 +247,9 @@ final class Downloads: ObservableObject {
         }
     }
 
-    private func saveFile(_ source: URL, for track: Track, format: String, move: Bool) async throws {
+    private func saveFile(_ source: URL, for track: Track, format: String, move: Bool) throws {
         try Task.checkCancellation()
-        guard ["mp3", "m4a", "aac"].contains(format) else { throw HKError("Этот формат нельзя скачать") }
+        guard Self.offlineAudioFormats.contains(format) else { throw HKError("Этот формат нельзя скачать") }
         let digest = SHA256.hash(data: Data(track.id.utf8)).map { String(format: "%02x", $0) }.joined()
         let entry = Entry(track: track, path: "\(digest).\(format)", hls: false)
         if FileManager.default.fileExists(atPath: entry.url.path) {
@@ -210,8 +258,8 @@ final class Downloads: ObservableObject {
         if move { try FileManager.default.moveItem(at: source, to: entry.url) }
         else { try FileManager.default.copyItem(at: source, to: entry.url) }
         do {
-            guard try await AVURLAsset(url: entry.url).load(.isPlayable) else {
-                throw HKError("Не удалось прочитать скачанный аудиофайл")
+            guard let audio = try? AVAudioFile(forReading: entry.url), audio.length > 0 else {
+                throw HKError("В файле нет аудио, которое можно воспроизвести.")
             }
             try Task.checkCancellation()
             try save([entry] + entries.filter { $0.track.id != track.id })

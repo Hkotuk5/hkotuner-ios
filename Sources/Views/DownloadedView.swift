@@ -1,10 +1,20 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+struct OfflineAudioRequest: Identifiable {
+    let track: Track
+    var reason: String? = nil
+
+    var id: String { track.id }
+}
 
 struct DownloadAction: View {
     @EnvironmentObject private var player: Player
     @ObservedObject private var downloads = Downloads.shared
     let track: Track
+    @Binding var alternate: OfflineAudioRequest?
 
+    @ViewBuilder
     var body: some View {
         if Downloads.supports(track) {
             if downloads.cancelling.contains(track.id) {
@@ -25,12 +35,101 @@ struct DownloadAction: View {
                             if downloads.source(for: track) != nil { player.message = "Скачано: \(track.title)" }
                         } catch is CancellationError {
                         } catch let block as YouTubeDownloadBlock {
-                            player.message = block.localizedDescription
+                            alternate = OfflineAudioRequest(track: track, reason: block.localizedDescription)
                         } catch {
-                            player.message = "Не удалось скачать: \(error.localizedDescription)"
+                            if track.isYouTube {
+                                alternate = OfflineAudioRequest(track: track, reason: "Не удалось скачать: \(error.localizedDescription)")
+                            } else {
+                                player.message = "Не удалось скачать: \(error.localizedDescription)"
+                            }
                         }
                     }
                 } label: { Label("Скачать", systemImage: "arrow.down.circle") }
+                if track.isYouTube || track.isSoundCloud {
+                    Button { alternate = OfflineAudioRequest(track: track) } label: {
+                        Label("Другой источник для офлайна…", systemImage: "link.badge.plus")
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct OfflineAudioView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var player: Player
+    @State private var choosingFile = false
+    @State private var link = ""
+    @State private var error: String?
+    @State private var transfer: Task<Void, Never>?
+    let request: OfflineAudioRequest
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(request.track.title)
+                    if let reason = request.reason {
+                        Text(reason).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    Button { choosingFile = true } label: {
+                        Label("Выбрать аудиофайл", systemImage: "folder")
+                    }
+                    TextField("https://…/song.mp3", text: $link)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Прямая HTTPS-ссылка на аудиофайл")
+                    Button("Скачать по ссылке") {
+                        let address = link
+                        save { try await Downloads.shared.keepFromLink(address, for: request.track) }
+                    }
+                    .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } footer: {
+                    Text("Выбери свой файл или укажи прямую ссылку на аудио. Песня останется в тех же плейлистах.")
+                }
+                .disabled(transfer != nil)
+                if transfer != nil {
+                    ProgressView("Сохраняется…")
+                }
+                if let error {
+                    Text(error).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("Сохранить для офлайна")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(transfer == nil ? "Закрыть" : "Отменить") {
+                        if let transfer { transfer.cancel() } else { dismiss() }
+                    }
+                }
+            }
+            .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.audio]) { result in
+                switch result {
+                case .success(let file):
+                    save { try await Downloads.shared.keepFile(file, for: request.track) }
+                case .failure(let failure):
+                    error = failure.localizedDescription
+                }
+            }
+        }
+        .interactiveDismissDisabled(transfer != nil)
+    }
+
+    private func save(_ operation: @escaping @MainActor () async throws -> Void) {
+        error = nil
+        transfer = Task { @MainActor in
+            defer { transfer = nil }
+            do {
+                try await operation()
+                player.message = "Доступно офлайн: \(request.track.title)"
+                dismiss()
+            } catch is CancellationError {
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }
