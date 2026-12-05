@@ -51,11 +51,13 @@ actor AudioCache {
     }
 
     /// the song ready to play: from the phone, or fetched now (one fetch per song at a time)
-    func playable(videoId: String, preferStream: Bool = false) async throws -> PlaybackSource {
+    func playable(videoId: String, preferStream: Bool = false, forOffline: Bool = false) async throws -> PlaybackSource {
         if let file = Self.localFile(videoId) { return .file(file) }
+        // Downloads already deduplicates offline requests. Keep its cancellation attached to resolution.
+        if forOffline { return try await fetch(videoId, preferStream: false, forOffline: true) }
         let key = (preferStream ? "play:" : "file:") + videoId
         if let running = inflight[key] { return try await running.value }
-        let task = Task { try await fetch(videoId, preferStream: preferStream) }
+        let task = Task { try await fetch(videoId, preferStream: preferStream, forOffline: false) }
         inflight[key] = task
         defer { inflight[key] = nil }
         return try await task.value
@@ -83,11 +85,12 @@ actor AudioCache {
         try? FileManager.default.moveItem(at: offline, to: cacheFile(videoId))
     }
 
-    private func fetch(_ videoId: String, preferStream: Bool) async throws -> PlaybackSource {
+    private func fetch(_ videoId: String, preferStream: Bool, forOffline: Bool) async throws -> PlaybackSource {
         var lastError: Error = HKError("YouTube не отдал этот трек")
         var fallback: URL?
         for client in ClientConfigStore.shared.current.players {
             do {
+                try Task.checkCancellation()
                 let stream = try await StreamResolver.resolve(videoId: videoId, client: client)
                 if let db = stream.loudnessDb { Loudness.save(videoId, db) }
                 if preferStream, let hls = stream.hls { return .stream(hls) }
@@ -96,9 +99,13 @@ actor AudioCache {
                     return .file(try await download(file, length: stream.contentLength, userAgent: stream.userAgent, videoId: videoId))
                 }
             } catch {
+                try Task.checkCancellation()
                 lastError = error
                 // Stop requesting more addresses if YouTube asks us to back off.
-                if error is BotCheckError || (error as? HTTPStatusError)?.code == 429 { break }
+                if error is BotCheckError || (error as? HTTPStatusError)?.code == 429 {
+                    if forOffline { throw error }
+                    break
+                }
             }
         }
         if let fallback { return .stream(fallback) }

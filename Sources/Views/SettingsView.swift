@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var cacheBytes: Int64 = 0
     @State private var offlineBytes: Int64 = 0
     @State private var downloading: (done: Int, total: Int)?
+    @State private var downloadBatch: Task<Void, Never>?
     @State private var importing = false
     @State private var exportURL: URL?
     @State private var note: String?
@@ -101,6 +102,9 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(downloading != nil)
+                if downloading != nil {
+                    Button("Остановить скачивание любимых") { downloadBatch?.cancel() }
+                }
                 LabeledContent("На телефоне", value: "\(songsText(downloads.tracks(in: library.library).count)) · \(size(offlineBytes))")
                 LabeledContent("Кэш недавних", value: size(cacheBytes))
                 Button("Очистить кэш", role: .destructive) {
@@ -261,12 +265,21 @@ struct SettingsView: View {
             return
         }
         downloading = (0, tracks.count)
-        Task {
+        downloadBatch = Task {
             var failed = 0
+            var skipped = 0
             var youtubeBlock: YouTubeDownloadBlock?
+            defer {
+                downloading = nil
+                downloadBatch = nil
+                measure()
+            }
             for (i, track) in tracks.enumerated() {
+                if Task.isCancelled { break }
                 do {
                     try await downloads.keep(track, youtubeBlock: youtubeBlock)
+                } catch is CancellationError {
+                    skipped += 1
                 } catch let block as YouTubeDownloadBlock {
                     youtubeBlock = block
                     failed += 1
@@ -275,13 +288,14 @@ struct SettingsView: View {
                 }
                 downloading = (i + 1, tracks.count)
             }
-            downloading = nil
-            if let youtubeBlock {
+            if Task.isCancelled {
+                note = "Скачивание остановлено. Уже скачанные песни остались на телефоне."
+            } else if let youtubeBlock {
                 note = "Не скачалось \(songsText(failed)). \(youtubeBlock.localizedDescription)"
             } else {
-                note = failed == 0 ? "Готово" : "Не скачалось \(songsText(failed))."
+                if failed == 0 && skipped == 0 { note = "Готово" }
+                else { note = "Не скачалось \(songsText(failed + skipped))." }
             }
-            measure()
         }
     }
 }
