@@ -4,6 +4,12 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
+enum WaveMode: String, CaseIterable {
+    case balanced = "По вкусу"
+    case discovery = "Открытия"
+    case offline = "Без сети"
+}
+
 /// The queue and what plays it: files on the phone go through AVAudioEngine
 /// (equalizer, levelling), a stream iOS reads itself (HLS) goes through
 /// AVPlayer. Background audio, the lock screen and Control Center, headphone
@@ -26,7 +32,9 @@ final class Player: ObservableObject {
     @Published private(set) var isWave = false
     @Published var repeatMode: Repeat = .off
     /// similar songs follow when the queue ends
+    @Published private(set) var offlineWave = false
     @Published var autoContinue = true
+    private var canExtend: Bool { autoContinue && !offlineWave }
     @Published var message: String?
     /// true while the sound goes through the equalizer; a stream plays without it
     @Published private(set) var throughEngine = false
@@ -151,6 +159,8 @@ final class Player: ObservableObject {
             startOnDesktop(Array(tracks[start...]))
             return
         }
+        waveTask?.cancel()
+        offlineWave = false
         isWave = false
         queue = tracks
         index = start
@@ -163,6 +173,8 @@ final class Player: ObservableObject {
             startOnDesktop([track])
             return
         }
+        waveTask?.cancel()
+        offlineWave = false
         isWave = false
         autoContinue = true
         queue = [track]
@@ -219,13 +231,35 @@ final class Player: ObservableObject {
     }
 
     /// «Моя волна»: an endless radio from the songs you like and play
+    private var waveTask: Task<Void, Never>?
+
     func startWave() {
+        waveTask?.cancel()
+        let mode = UserDefaults.standard.string(forKey: "wave.mode").flatMap(WaveMode.init(rawValue:)) ?? .balanced
+        if mode == .offline {
+            guard desktop == nil else { message = "Для офлайн-волны выбери этот iPhone"; return }
+            var seen = Set(library.library.disliked.map(\.id))
+            let tracks = (Downloads.shared.tracks(in: library.library) + library.library.local)
+                .filter { seen.insert($0.id).inserted }
+            guard !tracks.isEmpty else {
+                if isWave { isWave = false; isLoading = false }
+                message = "Сначала скачай песню или добавь аудиофайл"
+                return
+            }
+            isWave = true
+            offlineWave = true
+            queue = tracks.shuffled()
+            index = 0
+            load()
+            return
+        }
         let seeds = (Array(library.library.liked.prefix(60)) + Array(library.library.history.prefix(40))).filter { $0.isYouTube }
         isWave = true
+        offlineWave = false
         autoContinue = true
         isLoading = true
         message = nil
-        Task {
+        waveTask = Task {
             do {
                 var seed = seeds.randomElement()
                 if seed == nil {
@@ -233,6 +267,7 @@ final class Player: ObservableObject {
                 }
                 guard let id = seed?.videoId else { throw HKError("Не нашлось, с чего начать волну") }
                 let radio = try await YTMusic.radio(videoId: id)
+                try Task.checkCancellation()
                 let fresh = self.filterForRadio(radio, skipping: [])
                 guard !fresh.isEmpty else { throw HKError("Волна пустая, попробуй ещё раз") }
                 if self.desktop != nil {
@@ -245,6 +280,8 @@ final class Player: ObservableObject {
                 self.index = 0
                 self.load()
             } catch {
+                guard !Task.isCancelled else { return }
+                self.isWave = false
                 self.isLoading = false
                 self.message = error.localizedDescription
             }
@@ -305,7 +342,7 @@ final class Player: ObservableObject {
         } else if repeatMode == .all && !queue.isEmpty {
             index = 0
             load()
-        } else if autoContinue && queue.contains(where: \.isYouTube) {
+        } else if canExtend && queue.contains(where: \.isYouTube) {
             Task {
                 await self.extend()
                 if self.index + 1 < self.queue.count {
@@ -388,6 +425,8 @@ final class Player: ObservableObject {
         desktopCommand?.cancel()
         stopBackends()
         throughEngine = false
+        waveTask?.cancel()
+        offlineWave = false
         isWave = false
         showDesktop(selected)
         updateNowPlaying()
@@ -618,7 +657,7 @@ final class Player: ObservableObject {
                 self.library.pushHistory(track)
                 self.updateNowPlaying()
                 self.prefetchNext()
-                if self.autoContinue && self.queue.count - self.index <= 2 {
+                if self.canExtend && self.queue.count - self.index <= 2 {
                     await self.extend()
                 }
             } catch {
@@ -665,7 +704,7 @@ final class Player: ObservableObject {
         web.play(videoId: id, at: at)
         library.pushHistory(track)
         updateNowPlaying()
-        if autoContinue && queue.count - index <= 2 {
+        if canExtend && queue.count - index <= 2 {
             Task { await self.extend() }
         }
     }
@@ -836,9 +875,11 @@ final class Player: ObservableObject {
         if let id, let file = AudioCache.localFile(id) { return (.file(file), nil) }
         do {
             if let ready = try await buffered(warmed) {
+                Downloads.shared.rememberPlayback(ready.audio, for: track)
                 return (.stream(ready.audio.url, duration: ready.audio.duration), ready)
             }
             let audio = try await EmbeddedAudioResolver.address(for: track, download: false)
+            Downloads.shared.rememberPlayback(audio, for: track)
             return (.stream(audio.url, duration: audio.duration), nil)
         } catch {
             try Task.checkCancellation()
@@ -898,12 +939,12 @@ final class Player: ObservableObject {
 
     /// more songs like the last YouTube one in the queue
     private func extend() async {
-        guard !extending, let seed = queue.last(where: { $0.isYouTube })?.videoId else { return }
+        guard canExtend, !extending, let seed = queue.last(where: { $0.isYouTube })?.videoId else { return }
         extending = true
         defer { extending = false }
         do {
             let radio = try await YTMusic.radio(videoId: seed)
-            guard !Task.isCancelled, desktop == nil else { return }
+            guard !Task.isCancelled, desktop == nil, canExtend, queue.last(where: { $0.isYouTube })?.videoId == seed else { return }
             let fresh = filterForRadio(radio, skipping: Set(queue.map(\.id)))
             queue.append(contentsOf: fresh.prefix(20))
             prefetchNext()
@@ -918,6 +959,10 @@ final class Player: ObservableObject {
         let hidden = Set(library.library.disliked.map(\.id))
         let recent = Set(library.library.history.prefix(isWave ? 30 : 0).map(\.id))
         var seen = skipping
+        if isWave && UserDefaults.standard.string(forKey: "wave.mode") == WaveMode.discovery.rawValue {
+            seen.formUnion(library.library.history.map(\.id))
+            seen.formUnion(library.library.liked.map(\.id))
+        }
         var out: [Track] = []
         for t in tracks where !hidden.contains(t.id) && !recent.contains(t.id) && !seen.contains(t.id) {
             seen.insert(t.id)
@@ -1014,6 +1059,7 @@ final class Player: ObservableObject {
         var index: Int
         var position: Double
         var wave: Bool
+        var offlineWave: Bool?
     }
 
     func saveSession() {
@@ -1024,7 +1070,7 @@ final class Player: ObservableObject {
         }
         let from = max(0, index - 50)
         let kept = Array(queue[from..<min(queue.count, index + 150)])
-        let session = Session(queue: kept, index: index - from, position: position, wave: isWave)
+        let session = Session(queue: kept, index: index - from, position: position, wave: isWave, offlineWave: offlineWave)
         if let data = try? JSONEncoder().encode(session) {
             UserDefaults.standard.set(data, forKey: "session.v1")
         }
@@ -1036,6 +1082,7 @@ final class Player: ObservableObject {
               session.queue.indices.contains(session.index) else { return }
         queue = session.queue
         index = session.index
+        offlineWave = session.offlineWave ?? false
         isWave = session.wave
         position = session.position
         resumeAt = session.position > 5 ? session.position : nil

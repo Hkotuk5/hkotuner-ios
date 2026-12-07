@@ -61,9 +61,7 @@ targets:
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIBackgroundModes: [audio, fetch]
-        BGTaskSchedulerPermittedIdentifiers: [uk.hkot.hkotuner.lan-sync]
-        NSBonjourServices: [_hkotuner-sync._tcp]
-        NSLocalNetworkUsageDescription: hkotuner синхронизирует библиотеку и профиль с твоим компьютером по Wi-Fi.
+        BGTaskSchedulerPermittedIdentifiers: [uk.hkot.hkotuner.account-sync]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

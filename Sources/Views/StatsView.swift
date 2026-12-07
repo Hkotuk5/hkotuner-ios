@@ -4,16 +4,32 @@ import SwiftUI
 struct StatsView: View {
     @EnvironmentObject private var player: Player
     @ObservedObject private var stats = StatsStore.shared
+    @ObservedObject private var sync = DeviceSync.shared
     @State private var confirmReset = false
 
     var body: some View {
         ScrollView {
+            if sync.onlineUsername != nil {
+                let key = String(Calendar.current.component(.year, from: Date()))
+                let local = stats.localListening.years[key]
+                let remote = sync.remoteListening.years[key]
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Все устройства · " + key).font(.headline)
+                    HStack {
+                        number("Время", listenedText((local?.seconds ?? 0) + (remote?.seconds ?? 0)))
+                        number("Прослушивания", ((local?.plays ?? 0) + (remote?.plays ?? 0)).formatted())
+                    }
+                    NavigationLink("Состояние синхронизации") { OnlineAccountView() }
+                }
+                .padding(16)
+            }
             if stats.isEmpty {
-                EmptyNote(icon: "chart.bar", title: "Пока нечего считать",
+                EmptyNote(icon: "chart.bar", title: "На этом iPhone пока нет прослушиваний",
                           text: "Послушай пару песен — здесь появятся минуты, любимые песни и исполнители.")
                     .padding(.top, 60)
             } else {
                 VStack(alignment: .leading, spacing: 24) {
+                    Text("На этом iPhone").font(.headline)
                     totals
                     week
                     monthTop

@@ -11,7 +11,6 @@ final class LibraryStore: ObservableObject {
 
     @Published private(set) var library: Library
     @Published var lastError: String?
-    let sharedChanges = PassthroughSubject<Void, Never>()
 
     private let fileURL: URL
 
@@ -42,24 +41,13 @@ final class LibraryStore: ObservableObject {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted]
             try encoder.encode(copy).write(to: fileURL, options: .atomic)
-            let sharedChanged = library.liked != copy.liked || library.playlists != copy.playlists
             library = copy
-            if sharedChanged { sharedChanges.send(()) }
         } catch {
             lastError = "Не удалось сохранить библиотеку: \(error.localizedDescription)"
         }
     }
 
     // MARK: likes and hidden songs
-
-    func applySync(_ shared: SharedLibrary) throws {
-        var copy = library
-        shared.apply(to: &copy)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
-        try encoder.encode(copy).write(to: fileURL, options: .atomic)
-        library = copy
-    }
 
     func isLiked(_ track: Track) -> Bool { library.liked.contains { $0.id == track.id } }
     func isDisliked(_ track: Track) -> Bool { library.disliked.contains { $0.id == track.id } }
@@ -289,54 +277,6 @@ final class LibraryStore: ObservableObject {
         } catch {
             lastError = "Автокопия не сохранилась: \(error.localizedDescription)"
         }
-    }
-
-    // MARK: moving between the phone and the computer
-
-    /// a desktop backup (Настройки → Данные) or its library.json, added to what is here;
-    /// the computer's own music files cannot come along
-    func importDesktop(_ data: Data) throws -> (liked: Int, playlists: Int) {
-        let incoming: Library
-        if let backup = try? JSONDecoder().decode(DesktopBackup.self, from: data), backup.kind == "hkotuner-backup" {
-            incoming = backup.library
-        } else if let lib = try? JSONDecoder().decode(Library.self, from: data),
-                  !(lib.liked.isEmpty && lib.playlists.isEmpty && lib.history.isEmpty) {
-            incoming = lib
-        } else {
-            throw HKError("Это не библиотека hkotuner")
-        }
-        let movable: (Track) -> Bool = { !$0.isLocal }
-        var likedAdded = 0
-        var playlistsAdded = 0
-        change { lib in
-            for track in incoming.liked.filter(movable) where !lib.liked.contains(where: { $0.id == track.id }) {
-                lib.liked.append(track)
-                likedAdded += 1
-            }
-            for track in incoming.disliked.filter(movable) where !lib.disliked.contains(where: { $0.id == track.id }) {
-                lib.disliked.append(track)
-            }
-            for track in incoming.history.filter(movable) where !lib.history.contains(where: { $0.id == track.id }) {
-                lib.history.append(track)
-            }
-            if lib.history.count > Self.historyLimit { lib.history.removeLast(lib.history.count - Self.historyLimit) }
-            for artist in incoming.artists where !lib.artists.contains(where: { $0.id == artist.id }) {
-                lib.artists.append(artist)
-            }
-            for var playlist in incoming.playlists {
-                playlist.tracks = playlist.tracks.filter(movable)
-                playlist.cover = nil
-                if let i = lib.playlists.firstIndex(where: { $0.id == playlist.id }) {
-                    for track in playlist.tracks where !lib.playlists[i].tracks.contains(where: { $0.id == track.id }) {
-                        lib.playlists[i].tracks.append(track)
-                    }
-                } else if !playlist.tracks.isEmpty {
-                    lib.playlists.append(playlist)
-                    playlistsAdded += 1
-                }
-            }
-        }
-        return (likedAdded, playlistsAdded)
     }
 
     /// a backup file in the desktop's format (its restore replaces the whole library there)

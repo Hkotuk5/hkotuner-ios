@@ -7,6 +7,7 @@ struct HomeView: View {
     @StateObject private var feed = HomeFeed.shared
     @StateObject private var releases = NewReleases.shared
     @ObservedObject private var sync = DeviceSync.shared
+    @AppStorage("wave.mode") private var waveMode = WaveMode.balanced
     @AppStorage("home.order") private var homeOrder = ""
 
     var body: some View {
@@ -37,7 +38,17 @@ struct HomeView: View {
     @ViewBuilder private func content(for section: HomeSection) -> some View {
         switch section {
         case .wave:
-            WaveCard().padding(.horizontal, 16)
+            VStack(alignment: .leading, spacing: 8) {
+                WaveCard()
+                Picker("Настройка волны", selection: $waveMode) {
+                    ForEach(WaveMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: waveMode) { _ in
+                    if player.isWave { player.startWave() }
+                }
+            }
+            .padding(.horizontal, 16)
         case .smart:
             SmartRow()
         case .releases:
@@ -232,6 +243,7 @@ struct SmartRow: View {
         let forgotten = stats.forgotten(liked: library.library.liked, hidden: hidden)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
+                chip("Свой микс", "slider.horizontal.3") { MixBuilderView() }
                 if frequent.count >= 5 {
                     chip("Часто слушаю", "flame.fill") { SmartPlaylistView(title: "Часто слушаю", tracks: frequent) }
                 }
@@ -277,5 +289,47 @@ struct SmartPlaylistView: View {
                     .disabled(saved)
                 }
             }
+    }
+}
+
+struct MixBuilderView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var downloads = Downloads.shared
+    @State private var name = ""
+    @State private var artist = ""
+    @State private var offline = false
+    @State private var limit = 25
+    @State private var saveError: String?
+
+    var body: some View {
+        let saved = downloads.tracks(in: library.library) + library.library.local
+        let pool = offline ? saved : library.library.liked + library.library.history
+            + library.library.playlists.flatMap(\.tracks) + saved
+        var seen = Set(library.library.disliked.map(\.id))
+        let filter = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tracks = pool.filter {
+            (filter.isEmpty || $0.artist.localizedCaseInsensitiveContains(filter)) && seen.insert($0.id).inserted
+        }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Form {
+            TextField("Название микса", text: $name)
+            TextField("Исполнитель (необязательно)", text: $artist)
+            Toggle("Только на телефоне", isOn: $offline)
+            Stepper("Количество песен: \(limit)", value: $limit, in: 5...100, step: 5)
+            Section {
+                Button("Сохранить в плейлисты") {
+                    let id = library.createPlaylist(title, tracks: Array(tracks.shuffled().prefix(limit)))
+                    if library.playlist(id) != nil { dismiss() }
+                    else { saveError = library.lastError ?? "Не удалось сохранить микс." }
+                }
+                .disabled(title.isEmpty || tracks.isEmpty)
+                if let saveError { Text(saveError).foregroundStyle(.secondary) }
+            } footer: {
+                Text(tracks.isEmpty ? "Нет подходящих песен. Измени фильтр или добавь музыку в библиотеку."
+                     : "В микс войдёт \(songsText(min(limit, tracks.count))).")
+            }
+        }
+        .navigationTitle("Свой микс")
     }
 }

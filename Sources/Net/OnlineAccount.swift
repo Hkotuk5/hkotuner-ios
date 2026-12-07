@@ -137,7 +137,9 @@ struct OnlineAccount: Codable, Equatable {
     }
 
     private static func send(_ action: String, server: URL, token: String?, body: Data?) async throws -> Data {
-        var request = URLRequest(url: server.appendingPathComponent("v1").appendingPathComponent(action))
+        let endpoint = server.appendingPathComponent("v1").appendingPathComponent(action)
+        let url = action == "sync" ? endpoint.appending(queryItems: [URLQueryItem(name: "scope", value: "listening")]) : endpoint
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         if action == "playback" { request.timeoutInterval = 8 }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }

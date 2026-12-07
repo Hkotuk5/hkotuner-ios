@@ -127,9 +127,3 @@ struct Library: Codable {
         tagsVersion = try c.decodeIfPresent(UInt32.self, forKey: .tagsVersion) ?? 0
     }
 }
-
-/// the desktop app's backup file ("hkotuner-backup"), read for its library only
-struct DesktopBackup: Decodable {
-    var kind: String
-    var library: Library
-}

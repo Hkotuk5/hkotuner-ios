@@ -58,6 +58,9 @@ struct DownloadAction: View {
 struct OfflineAudioView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var player: Player
+    @State private var lookup: UUID?
+    @State private var recordings: [Track] = []
+    @State private var searching = false
     @State private var choosingFile = false
     @State private var link = ""
     @State private var error: String?
@@ -71,6 +74,38 @@ struct OfflineAudioView: View {
                     Text(request.track.title)
                     if let reason = request.reason {
                         Text(reason).foregroundStyle(.secondary)
+                    }
+                }
+                Section("Другая запись") {
+                    Button("Найти в SoundCloud") { lookup = UUID() }
+                        .disabled(searching)
+                    if searching { ProgressView("Ищу по названию и исполнителю…") }
+                    ForEach(recordings) { recording in
+                        Button {
+                            save { try await Downloads.shared.keepRecording(recording, for: request.track) }
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text(recording.title)
+                                    Text(recording.artist).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: { Image(systemName: "arrow.down.circle") }
+                        }
+                    }
+                }
+                .disabled(transfer != nil)
+                .task(id: lookup) {
+                    guard lookup != nil else { return }
+                    searching = true
+                    error = nil
+                    defer { searching = false }
+                    do {
+                        let found = try await EmbeddedAudioResolver.searchSoundCloud(request.track.artist + " " + request.track.title)
+                        try Task.checkCancellation()
+                        recordings = Array(found.prefix(8))
+                        if recordings.isEmpty { error = "В SoundCloud ничего не найдено." }
+                    } catch {
+                        if !Task.isCancelled { self.error = error.localizedDescription }
                     }
                 }
                 Section {

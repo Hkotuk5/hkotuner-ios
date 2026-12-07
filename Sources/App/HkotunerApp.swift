@@ -43,17 +43,9 @@ struct HkotunerApp: App {
                 .task(id: SyncActivity(phase: phase, username: sync.onlineUsername)) {
                     guard phase == .active else { return }
                     sync.schedule()
-                    if sync.onlineUsername != nil {
-                        await sync.followOnlineEvents()
-                        return
-                    }
-                    while !Task.isCancelled {
-                        await sync.sync()
-                        do { try await Task.sleep(nanoseconds: 25_000_000_000) }
-                        catch { return }
-                    }
+                    await sync.sync()
+                    await sync.followOnlineEvents()
                 }
-                .onReceive(library.sharedChanges) { _ in sync.onlineChanged() }
                 .onReceive(StatsStore.shared.listeningChanges) { _ in sync.onlineChanged() }
                 .onChange(of: phase) { now in
                     if now == .background {

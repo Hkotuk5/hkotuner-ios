@@ -298,10 +298,11 @@ struct NowPlayingView: View {
             Button { player.autoContinue.toggle() } label: {
                 Image(systemName: "infinity")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(player.autoContinue ? Theme.accent : Theme.muted)
+                    .foregroundStyle(!player.offlineWave && player.autoContinue ? Theme.accent : Theme.muted)
                     .frame(width: 44, height: 44)
             }
-            .accessibilityLabel(player.autoContinue ? "Похожие после очереди: включено" : "Похожие после очереди: выключено")
+            .disabled(player.offlineWave)
+            .accessibilityLabel(!player.offlineWave && player.autoContinue ? "Похожие после очереди: включено" : "Похожие после очереди: выключено")
         }
         .foregroundStyle(Theme.ink)
         .buttonStyle(.plain)
@@ -601,7 +602,7 @@ struct QueuePane: View {
                 .onDelete { player.removeUpcoming(at: $0) }
                 .onMove { player.moveUpcoming(from: $0, to: $1) }
                 if player.upcoming.isEmpty {
-                    Text(player.autoContinue ? "Дальше будут похожие песни" : "Очередь закончилась")
+                    Text(!player.offlineWave && player.autoContinue ? "Дальше будут похожие песни" : "Очередь закончилась")
                         .foregroundStyle(Theme.muted)
                         .listRowBackground(Color.clear)
                 }

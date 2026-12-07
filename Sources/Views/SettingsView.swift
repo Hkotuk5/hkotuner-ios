@@ -16,7 +16,6 @@ struct SettingsView: View {
     @State private var offlineBytes: Int64 = 0
     @State private var downloading: (done: Int, total: Int)?
     @State private var downloadBatch: Task<Void, Never>?
-    @State private var importing = false
     @State private var exportURL: URL?
     @State private var note: String?
     @State private var configChecked: Date?
@@ -32,9 +31,6 @@ struct SettingsView: View {
                 ListenerProfileSettings()
                 NavigationLink { OnlineAccountView() } label: {
                     Label("Онлайн-аккаунт", systemImage: "cloud")
-                }
-                NavigationLink { DeviceSettingsView() } label: {
-                    Label("Синхронизация", systemImage: "arrow.triangle.2.circlepath")
                 }
             }
 
@@ -118,7 +114,6 @@ struct SettingsView: View {
             }
 
             Section {
-                Button("Перенести с компьютера…") { importing = true }
                 Button("Сохранить копию библиотеки") {
                     do {
                         exportURL = try library.exportBackup()
@@ -133,7 +128,7 @@ struct SettingsView: View {
             } header: {
                 Text("Библиотека")
             } footer: {
-                Text("На компьютере: Настройки → Данные → «Сохранить копию», перекинь файл на телефон и выбери его здесь. Еженедельные копии лежат в Файлы → На iPhone → hkotuner → Backups\(library.lastAutoBackup.map { ", последняя " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "").")
+                Text("Еженедельные копии лежат в Файлы → На iPhone → hkotuner → Backups\(library.lastAutoBackup.map { ", последняя " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "").")
             }
 
             if let note {
@@ -176,19 +171,6 @@ struct SettingsView: View {
             Button("Выйти", role: .destructive) { account.signOut() }
         } message: {
             Text("Перенесённые лайки и плейлисты останутся в библиотеке.")
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data], allowsMultipleSelection: false) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                guard data.count < 64 << 20 else { throw HKError("Файл слишком большой") }
-                let added = try library.importDesktop(data)
-                note = "Добавлено: \(added.liked) любимых, \(added.playlists) плейлистов"
-            } catch {
-                note = error.localizedDescription
-            }
         }
     }
 

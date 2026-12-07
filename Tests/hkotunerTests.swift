@@ -137,30 +137,6 @@ final class LibraryTests: XCTestCase {
     }
 
     @MainActor
-    func testImportBackupSkipsComputerFiles() throws {
-        let store = makeStore()
-        let backup = """
-        {"kind":"hkotuner-backup","version":1,"createdAt":1,"library":{
-          "liked":[
-            {"id":"yt:dQw4w9WgXcQ","source":"youtube","title":"T","artist":"A","url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
-            {"id":"local:C:/Music/a.mp3","source":"local","title":"L","artist":"","url":"C:/Music/a.mp3"}
-          ],
-          "playlists":[{"id":"p1","name":"Road","createdAt":5,"tracks":[
-            {"id":"yt:yPYZpwSpKmA","source":"youtube","title":"T2","artist":"A","url":"https://www.youtube.com/watch?v=yPYZpwSpKmA"}
-          ]}]
-        }}
-        """
-        let added = try store.importDesktop(Data(backup.utf8))
-        XCTAssertEqual(added.liked, 1)
-        XCTAssertEqual(added.playlists, 1)
-        XCTAssertEqual(store.library.liked.map(\.id), ["yt:dQw4w9WgXcQ"])
-        let again = try store.importDesktop(Data(backup.utf8))
-        XCTAssertEqual(again.liked, 0, "importing twice adds nothing new")
-        XCTAssertEqual(again.playlists, 0)
-        XCTAssertThrowsError(try store.importDesktop(Data("{}".utf8)))
-    }
-
-    @MainActor
     func testLikesPlaylistsAndHistory() {
         let store = makeStore()
         let t = Track.youtube(id: "dQw4w9WgXcQ", title: "T", artist: "A")

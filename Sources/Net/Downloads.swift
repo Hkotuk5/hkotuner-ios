@@ -42,6 +42,11 @@ final class Downloads: ObservableObject {
     private var pendingPackages: [Int: URL] = [:]
     private var waiters: [Int: CheckedContinuation<Void, Error>] = [:]
     private let delegate = AssetDelegate()
+    private var playbackAudio: (id: String, audio: EmbeddedAudioResolver.AudioAddress)?
+
+    func rememberPlayback(_ audio: EmbeddedAudioResolver.AudioAddress, for track: Track) {
+        playbackAudio = (track.id, audio)
+    }
 
     nonisolated private static let folder = AudioCache.offlineDir
     private let manifest = folder.appendingPathComponent("downloads.json")
@@ -116,6 +121,15 @@ final class Downloads: ObservableObject {
         }
     }
 
+    func keepRecording(_ recording: Track, for track: Track) async throws {
+        guard recording.isSoundCloud else { throw HKError("Выбери запись SoundCloud") }
+        try await runTransfer(for: track) { [self] in
+            let audio = try await EmbeddedAudioResolver.address(for: recording, download: true)
+            try Task.checkCancellation()
+            try await storeAudio(audio, for: track, fromYouTube: false)
+        }
+    }
+
     func keepFromLink(_ link: String, for track: Track) async throws {
         let url = try Self.offlineAudioURL(link)
         try await runTransfer(for: track) { [self] in
@@ -180,35 +194,44 @@ final class Downloads: ObservableObject {
     private func fetch(_ track: Track, youtubeBlock: YouTubeDownloadBlock?) async throws {
         try Task.checkCancellation()
 
+        // Save the same rendition that the native player already opened. An expired
+        // or unusable address falls back to the normal download resolver.
+        if youtubeBlock == nil, let playing = playbackAudio, playing.id == track.id,
+           playing.audio.reuseDeadline > Date(), track.videoId.flatMap(AudioCache.localFile) == nil {
+            do {
+                try await storeAudio(playing.audio, for: track)
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let block as YouTubeDownloadBlock {
+                throw block
+            } catch {
+                try Task.checkCancellation()
+            }
+        }
+
         let remote: EmbeddedAudioResolver.AudioAddress
         if track.isYouTube, let id = track.videoId {
-            let cached = AudioCache.localFile(id)
-            if cached == nil, let youtubeBlock { throw youtubeBlock }
+            if let file = AudioCache.localFile(id) {
+                try saveFile(file, for: track, format: "m4a", move: false)
+                return
+            }
+            if let youtubeBlock { throw youtubeBlock }
             do {
-                var stream: URL?
+                // Start with the same native resolver as playback, requesting a file
+                // for this exact recording rather than matching by artist/title.
                 do {
-                    if let file = cached {
-                        try saveFile(file, for: track, format: "m4a", move: false)
-                        return
-                    }
+                    remote = try await EmbeddedAudioResolver.address(for: track, download: true)
+                } catch where !(error is CancellationError) && !(error is BotCheckError)
+                    && (error as? HTTPStatusError)?.code != 429 {
+                    try Task.checkCancellation()
                     switch try await AudioCache.shared.playable(videoId: id, forOffline: true) {
                     case .file(let file):
                         try saveFile(file, for: track, format: "m4a", move: false)
                         return
                     case .stream(let url, _):
-                        stream = url
+                        remote = .init(url: url, format: nil, hls: true)
                     }
-                } catch where !(error is CancellationError)
-                    && !(error is BotCheckError)
-                    && (error as? HTTPStatusError)?.code != 429 {
-                    // The native resolver can supply a different format.
-                }
-                try Task.checkCancellation()
-                if let youtubeBlock { throw youtubeBlock }
-                if let stream, stream.scheme == "https", stream.host != nil {
-                    remote = .init(url: stream, format: nil, hls: true)
-                } else {
-                    remote = try await EmbeddedAudioResolver.address(for: track, download: true)
                 }
             } catch is BotCheckError {
                 throw YouTubeDownloadBlock.verificationRequired
@@ -221,10 +244,14 @@ final class Downloads: ObservableObject {
             remote = try await EmbeddedAudioResolver.address(for: track, download: true)
         }
         try Task.checkCancellation()
+        try await storeAudio(remote, for: track)
+    }
+
+    private func storeAudio(_ remote: EmbeddedAudioResolver.AudioAddress, for track: Track, fromYouTube: Bool? = nil) async throws {
         if remote.hls {
             try await downloadHLS(remote.url, track: track)
         } else {
-            try await fetchAudioFile(remote.url, for: track, format: remote.format ?? "m4a", fromYouTube: track.isYouTube)
+            try await fetchAudioFile(remote.url, for: track, format: remote.format ?? "m4a", fromYouTube: fromYouTube ?? track.isYouTube)
         }
     }
 

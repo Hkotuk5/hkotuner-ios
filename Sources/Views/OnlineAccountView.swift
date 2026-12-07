@@ -26,6 +26,8 @@ struct OnlineAccountView: View {
                     } else if let last = sync.lastSync {
                         LabeledContent("Последний обмен", value: last.formatted(date: .abbreviated, time: .shortened))
                     }
+                    Button("Синхронизировать статистику") { Task { sync.onlineChanged(); await sync.sync() } }
+                        .disabled(sync.syncing)
                     Button("Выйти", role: .destructive) { signOut() }
                         .disabled(working)
                 }
@@ -54,8 +56,8 @@ struct OnlineAccountView: View {
                     Button(registering ? "Уже есть аккаунт" : "Создать аккаунт") { switchForm() }
                         .disabled(working)
                 } footer: {
-                    Text(registering ? "Пароль от 12 символов. Аккаунт синхронизирует медиатеку через интернет."
-                        : "При входе локальная медиатека, профиль и итоги объединятся с данными аккаунта.")
+                    Text(registering ? "Пароль от 12 символов. Аккаунт синхронизирует статистику и профиль."
+                        : "Статистика и профиль доступны на устройствах аккаунта. Библиотека остаётся на телефоне.")
                 }
                 Section {
                     Button("Продолжить без входа") {
@@ -64,7 +66,7 @@ struct OnlineAccountView: View {
                     }
                         .disabled(working)
                 } footer: {
-                    Text("Локальная медиатека и синхронизация по Wi-Fi доступны без аккаунта.")
+                    Text("Без входа статистика хранится только на этом iPhone.")
                 }
             }
             if let message = note ?? sync.error {
