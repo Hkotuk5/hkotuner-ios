@@ -197,7 +197,11 @@ struct OnlineAccount: Codable, Equatable {
         let options = keychainQuery.merging([kSecReturnData as String: true]) { _, requested in requested }
         var result: CFTypeRef?
         guard SecItemCopyMatching(options as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(Self.self, from: data)
+        guard let saved = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        if saved.server.absoluteString == "https://146.103.57.133", let publicServer = URL(string: serverAddress) {
+            return Self(server: publicServer, username: saved.username, token: saved.token)
+        }
+        return saved
     }
 
     func save() throws {

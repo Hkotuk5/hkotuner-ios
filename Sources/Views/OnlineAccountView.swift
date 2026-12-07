@@ -138,12 +138,12 @@ struct OnlineAccountView: View {
         let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let supplied = password
         let creating = registering
-        password = ""
-        confirmation = ""
         Task {
             defer { working = false }
             do {
                 try await sync.authenticateOnline(username: name, password: supplied, registering: creating)
+                password = ""
+                confirmation = ""
                 registering = false
                 await sync.sync()
             } catch { note = error.localizedDescription }

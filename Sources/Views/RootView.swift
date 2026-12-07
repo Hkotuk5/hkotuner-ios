@@ -62,15 +62,8 @@ struct RootView: View {
         if url.isFileURL {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                player.message = "Не удалось открыть файл"
-                return
-            }
-            if let shared = try? ShareCodec.readFile(data) {
-                incoming = shared
-            } else {
-                player.message = "Это не плейлист hkotuner"
-            }
+            do { incoming = try ShareCodec.readFile(at: url) }
+            catch { player.message = error.localizedDescription }
             return
         }
         guard ShareCodec.isLink(url.absoluteString) else { player.message = "Это не ссылка на плейлист"; return }

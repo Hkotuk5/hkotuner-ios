@@ -109,7 +109,7 @@ struct LibraryView: View {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
-                    incoming = try ShareCodec.readFile(try Data(contentsOf: url))
+                    incoming = try ShareCodec.readFile(at: url)
                 } catch {
                     note = error.localizedDescription
                 }
@@ -304,6 +304,7 @@ struct PlaylistView: View {
     @State private var name = ""
     @State private var photo: PhotosPickerItem?
     @State private var picking = false
+    @EnvironmentObject private var player: Player
     @State private var shareFile: URL?
 
     var body: some View {
@@ -359,7 +360,8 @@ struct PlaylistView: View {
                 HStack(spacing: 18) {
                     PlaylistShareButton(name: playlist.name, tracks: playlist.tracks)
                     Button {
-                        shareFile = try? ShareCodec.makeFile(name: playlist.name, tracks: playlist.tracks)
+                        do { shareFile = try ShareCodec.makeFile(name: playlist.name, tracks: playlist.tracks) }
+                        catch { shareFile = nil; player.message = error.localizedDescription }
                     } label: { Label("Файл", systemImage: "doc") }
                     if let shareFile {
                         ShareLink(item: shareFile) { Label("Отправить", systemImage: "square.and.arrow.up") }

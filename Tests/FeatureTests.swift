@@ -146,6 +146,17 @@ final class ShareTests: XCTestCase {
         XCTAssertFalse(ShareCodec.isLink("https://example.com/#2.abc"))
     }
 
+    func testLargePlaylistFileKeepsEverySong() throws {
+        let tracks = (0...ShareCodec.maxTracks).map {
+            Track.youtube(id: String(format: "%011d", $0), title: "Song \($0)", artist: "Artist")
+        }
+        let url = try ShareCodec.makeFile(name: UUID().uuidString, tracks: tracks)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try ShareCodec.readFile(at: url).tracks.map(\.id), tracks.map(\.id))
+        XCTAssertThrowsError(try ShareCodec.readLink(ShareCodec.makeLink(name: "Large", tracks: tracks)))
+        XCTAssertThrowsError(try ShareCodec.makeFile(name: "Empty", tracks: []))
+    }
+
     func testLinkAndFileRoundTrip() throws {
         let tracks = [
             Track.youtube(id: "dQw4w9WgXcQ", title: "Never Gonna Give You Up", artist: "Rick Astley", album: "Whenever", duration: 213),

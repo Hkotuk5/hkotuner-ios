@@ -19,6 +19,7 @@ enum ShareCodec {
     static let fileExtension = "hkplaylist"
     static let fileFormat = "hkotuner-playlist"
     static let maxTracks = 2000
+    static let maxFileBytes = 5 << 20
     static let maxUnpacked = 4 << 20
 
     static let shortBase = "https://hkot.uk/p/"
@@ -99,8 +100,10 @@ enum ShareCodec {
             if let d = t.duration { row["duration"] = number(d) }
             return row
         }
+        guard !rows.isEmpty else { throw HKError("Для файла нужна хотя бы одна песня из YouTube или SoundCloud.") }
         let object: [String: Any] = ["format": fileFormat, "version": 1, "name": name, "tracks": rows]
         let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .withoutEscapingSlashes])
+        guard data.count <= maxFileBytes else { throw HKError("Файл плейлиста больше 5 МиБ. Раздели его на части.") }
         let clean = name.map { "/\\:?*\"<>|".contains($0) ? " " : $0 }
         let fileName = String(String(clean).trimmingCharacters(in: .whitespaces).prefix(80))
         let url = FileManager.default.temporaryDirectory
@@ -121,6 +124,7 @@ enum ShareCodec {
         guard let json = inflate(packed) else { throw HKError("Ссылка повреждена") }
         guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { throw HKError("Ссылка повреждена") }
         let rows = (root["t"] as? [Any]) ?? []
+        guard rows.count <= maxTracks else { throw HKError("В ссылке больше 2 000 песен. Попроси файл плейлиста.") }
         let tracks = rows.compactMap { row -> Track? in
             guard let r = row as? [Any], r.count >= 4 else { return nil }
             return entry(kind: r[0] as? String, key: r[1], title: r[2], artist: r[3], album: nil, duration: r.count > 4 ? r[4] : nil)
@@ -128,9 +132,15 @@ enum ShareCodec {
         return try shared(name: root["n"], tracks: tracks)
     }
 
+    static func readFile(at url: URL) throws -> SharedPlaylist {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        return try readFile(handle.read(upToCount: maxFileBytes + 1) ?? Data())
+    }
+
     static func readFile(_ data: Data) throws -> SharedPlaylist {
-        guard data.count < 5 << 20,
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard data.count <= maxFileBytes else { throw HKError("Файл плейлиста больше 5 МиБ.") }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               root["format"] as? String == fileFormat,
               let rows = root["tracks"] as? [Any]
         else { throw HKError("Это не файл плейлиста hkotuner") }
@@ -160,7 +170,7 @@ enum ShareCodec {
 
     private static func shared(name: Any?, tracks: [Track]) throws -> SharedPlaylist {
         var seen = Set<String>()
-        let unique = tracks.prefix(maxTracks).filter { seen.insert($0.id).inserted }
+        let unique = tracks.filter { seen.insert($0.id).inserted }
         guard !unique.isEmpty else { throw HKError("В плейлисте нет песен, которые играют на iPhone") }
         let title = text(name)
         return SharedPlaylist(name: title.isEmpty ? "Плейлист" : String(title.prefix(100)), tracks: Array(unique))

@@ -1008,7 +1008,7 @@ final class Player: ObservableObject {
 
     private func tick() {
         let now = Date()
-        let delta = min(2, now.timeIntervalSince(lastTick))
+        let delta = max(0, min(2, now.timeIntervalSince(lastTick)))
         lastTick = now
         if let desktop {
             if desktop.state.playing && !desktop.state.loading {
