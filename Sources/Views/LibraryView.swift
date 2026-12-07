@@ -169,7 +169,7 @@ struct LibraryView: View {
     }
 }
 
-private struct LinkBox: Identifiable {
+struct LinkBox: Identifiable {
     let text: String
     var id: String { text }
 }
@@ -357,9 +357,7 @@ struct PlaylistView: View {
             Text(songsText(playlist.tracks.count)).font(.caption).foregroundStyle(Theme.muted)
             if !playlist.tracks.isEmpty {
                 HStack(spacing: 18) {
-                    if let link = URL(string: ShareCodec.makeLink(name: playlist.name, tracks: playlist.tracks)) {
-                        ShareLink(item: link) { Label("Ссылка", systemImage: "link") }
-                    }
+                    PlaylistShareButton(name: playlist.name, tracks: playlist.tracks)
                     Button {
                         shareFile = try? ShareCodec.makeFile(name: playlist.name, tracks: playlist.tracks)
                     } label: { Label("Файл", systemImage: "doc") }
@@ -432,4 +430,45 @@ struct LocalFilesView: View {
             busy = false
         }
     }
+}
+
+struct PlaylistShareButton: View {
+    let name: String
+    let tracks: [Track]
+    @State private var preparing = false
+    @State private var link: LinkBox?
+    @State private var error: String?
+
+    var body: some View {
+        Button {
+            preparing = true
+            Task {
+                defer { preparing = false }
+                do {
+                    let url = try await ShareCodec.shareURL(name: name, tracks: tracks, account: OnlineAccount.load())
+                    link = LinkBox(text: url.absoluteString)
+                } catch { self.error = error.localizedDescription }
+            }
+        } label: {
+            if preparing { ProgressView() }
+            else { Label("Ссылка", systemImage: "square.and.arrow.up") }
+        }
+        .disabled(preparing)
+        .sheet(item: $link) { item in
+            if let url = URL(string: item.text) { PlaylistActivitySheet(url: url) }
+        }
+        .alert("Не удалось создать ссылку", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("Закрыть", role: .cancel) {}
+        } message: { Text(error ?? "") }
+    }
+}
+
+private struct PlaylistActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

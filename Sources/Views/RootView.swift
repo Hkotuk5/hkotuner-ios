@@ -7,12 +7,13 @@ struct RootView: View {
     @ObservedObject private var sync = DeviceSync.shared
     @State private var showNowPlaying = false
     @State private var incoming: SharedPlaylist?
+    @State private var incomingLink: LinkBox?
     @State private var tab = 0
 
     var body: some View {
         Group {
             if sync.needsAccount {
-                NavigationStack { OnlineAccountView(startScreen: true) }
+                NavigationStack { WelcomeAccountView() }
                     .transition(.opacity)
             } else {
                 libraryTabs
@@ -32,6 +33,7 @@ struct RootView: View {
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
+        .sheet(item: $incomingLink) { LinkImportView(link: $0.text) }
         .sheet(item: $incoming) { shared in
             IncomingPlaylistView(shared: shared)
         }
@@ -71,11 +73,10 @@ struct RootView: View {
             }
             return
         }
-        do {
-            incoming = try ShareCodec.readLink(url.absoluteString)
-        } catch {
-            player.message = error.localizedDescription
-        }
+        guard ShareCodec.isLink(url.absoluteString) else { player.message = "Это не ссылка на плейлист"; return }
+        showNowPlaying = false
+        incoming = nil
+        incomingLink = LinkBox(text: url.absoluteString)
     }
 }
 
@@ -202,12 +203,13 @@ struct IncomingPlaylistView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(shared.name).font(.title2.weight(.bold)).foregroundStyle(Theme.ink)
+                        if let sender = shared.sender { Text("От: " + sender).foregroundStyle(Theme.muted) }
                         Text(songsText(shared.tracks.count) + (shared.missing.isEmpty ? "" : " · не нашлось \(shared.missing.count)"))
                             .font(.subheadline).foregroundStyle(Theme.muted)
                         PlayButtons(tracks: shared.tracks)
                         Button {
-                            library.keep(shared)
-                            kept = true
+                            kept = library.playlist(library.keep(shared)) != nil
+                            if !kept { player.message = library.lastError }
                         } label: {
                             Label(kept ? "Сохранён в библиотеке" : "Сохранить себе", systemImage: kept ? "checkmark" : "plus")
                                 .frame(maxWidth: .infinity)
@@ -231,6 +233,9 @@ struct IncomingPlaylistView: View {
                 }
             }
             .screenBackground()
+            .onAppear {
+                if let code = shared.code { kept = library.playlist("share-" + code) != nil }
+            }
             .navigationTitle("Плейлист")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }

@@ -6,14 +6,14 @@ struct SharedPlaylist: Identifiable {
     let id = UUID()
     var name: String
     var tracks: [Track]
+    var code: String? = nil
+    var sender: String? = nil
     /// "Artist — Title" of the songs that were not found
     var missing: [String] = []
 }
 
 /// Playlists as links and files, in the desktop app's format
-/// (crates/hk-app/src/share.rs), so they open in either app. Only YouTube
-/// songs travel from the phone; SoundCloud songs from the computer are read
-/// but play only there.
+/// (crates/hk-app/src/share.rs), so they open in either app. YouTube and SoundCloud songs travel; local files stay on the phone.
 enum ShareCodec {
     static let base = "https://hkot.uk/hkotuner/p/"
     static let fileExtension = "hkplaylist"
@@ -21,12 +21,69 @@ enum ShareCodec {
     static let maxTracks = 2000
     static let maxUnpacked = 4 << 20
 
+    static let shortBase = "https://hkot.uk/p/"
+
+    static func shortCode(_ raw: String) -> String? {
+        var link = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while link.last == "/" { link.removeLast() }
+        for prefix in [shortBase, base, "hkotuner://p/"] where link.hasPrefix(prefix) {
+            let code = link.dropFirst(prefix.count)
+            guard code.count == 16, code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+            return String(code)
+        }
+        return nil
+    }
+
+    private static func key(_ track: Track) -> String? {
+        if track.isYouTube { return track.videoId }
+        guard track.isSoundCloud, let parts = URLComponents(string: track.url),
+              parts.scheme == "https", parts.host == "soundcloud.com" else { return nil }
+        let path = parts.path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard path.count == 2, path.allSatisfy({ !$0.isEmpty && $0.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_")
+        } }) else { return nil }
+        return path.joined(separator: "/")
+    }
+
+    static func shareURL(name: String, tracks: [Track], account: OnlineAccount?) async throws -> URL {
+        let catalog = tracks.filter { key($0) != nil }
+        guard !catalog.isEmpty else { throw HKError("Для ссылки нужна песня из YouTube или SoundCloud.") }
+        guard catalog.count <= maxTracks else { throw HKError("В ссылку помещается до 2 000 песен. Используй файл плейлиста.") }
+        if let account {
+            return try await account.createPlaylistLink(name: name, tracks: catalog)
+        }
+        let legacy = makeLink(name: name, tracks: catalog)
+        guard legacy != base, let url = URL(string: legacy) else { throw HKError("Не удалось создать ссылку.") }
+        return url
+    }
+
+    static func openLink(_ text: String) async throws -> SharedPlaylist {
+        guard let code = shortCode(text) else { return try readLink(text) }
+        struct Snapshot: Decodable {
+            struct Playlist: Decodable { let name: String; let tracks: [Track] }
+            let sender: String
+            let playlist: Playlist
+        }
+        let url = URL(string: "https://api.hkot.uk/v1/shares/")!.appendingPathComponent(code)
+        do {
+            let data = try await HTTP.get(url, what: "hkotuner")
+            let reply = try JSONDecoder().decode(Snapshot.self, from: data)
+            guard reply.playlist.tracks.count <= maxTracks else { throw HKError("Слишком большой плейлист.") }
+            var result = try shared(name: reply.playlist.name, tracks: reply.playlist.tracks.filter { key($0) != nil })
+            result.code = code
+            result.sender = reply.sender
+            return result
+        } catch let error as HTTPStatusError where error.code == 404 {
+            throw HKError("Плейлист по этой ссылке не найден.")
+        }
+    }
+
     // MARK: going out
 
     static func makeLink(name: String, tracks: [Track]) -> String {
         let rows: [[Any]] = tracks.compactMap { t in
-            guard let id = t.videoId else { return nil }
-            return ["y", id, t.title, t.artist, number(t.duration ?? 0)]
+            guard let id = key(t) else { return nil }
+            return [t.isYouTube ? "y" : "s", id, t.title, t.artist, number(t.duration ?? 0)]
         }
         let object: [String: Any] = ["n": name, "t": rows]
         guard let json = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]),
@@ -36,8 +93,8 @@ enum ShareCodec {
 
     static func makeFile(name: String, tracks: [Track]) throws -> URL {
         let rows: [[String: Any]] = tracks.compactMap { t in
-            guard let id = t.videoId else { return nil }
-            var row: [String: Any] = ["source": "youtube", "key": id, "title": t.title, "artist": t.artist]
+            guard let id = key(t) else { return nil }
+            var row: [String: Any] = ["source": t.source, "key": id, "title": t.title, "artist": t.artist]
             if let album = t.album { row["album"] = album }
             if let d = t.duration { row["duration"] = number(d) }
             return row
@@ -53,11 +110,11 @@ enum ShareCodec {
     }
 
     /// how many songs cannot travel (own files)
-    static func leftBehind(_ tracks: [Track]) -> Int { tracks.filter { $0.videoId == nil }.count }
+    static func leftBehind(_ tracks: [Track]) -> Int { tracks.filter { key($0) == nil }.count }
 
     // MARK: coming in
 
-    static func isLink(_ text: String) -> Bool { linkData(text) != nil }
+    static func isLink(_ text: String) -> Bool { shortCode(text) != nil || linkData(text) != nil }
 
     static func readLink(_ text: String) throws -> SharedPlaylist {
         guard let data = linkData(text), let packed = unbase64url(data) else { throw HKError("Это не ссылка на плейлист") }
@@ -79,18 +136,25 @@ enum ShareCodec {
         else { throw HKError("Это не файл плейлиста hkotuner") }
         let tracks = rows.compactMap { row -> Track? in
             guard let r = row as? [String: Any] else { return nil }
-            let kind: String? = (r["source"] as? String) == "youtube" ? "y" : nil
+            let kind: String? = ["youtube": "y", "soundcloud": "s"][r["source"] as? String ?? ""]
             return entry(kind: kind, key: r["key"], title: r["title"], artist: r["artist"], album: r["album"], duration: r["duration"])
         }
         return try shared(name: root["name"], tracks: tracks)
     }
 
     private static func entry(kind: String?, key: Any?, title: Any?, artist: Any?, album: Any?, duration: Any?) -> Track? {
-        guard kind == "y", let id = key as? String, Track.isVideoId(id) else { return nil }
+        guard let id = key as? String else { return nil }
         let name = text(title)
         guard !name.isEmpty else { return nil }
         let length = (duration as? Double).flatMap { $0.isFinite && $0 > 0 && $0 < 86400 ? $0 : nil }
         let albumName = text(album)
+        if kind == "s" {
+            let url = "https://soundcloud.com/" + id
+            let track = Track(id: "sc:" + url, source: "soundcloud", title: name, artist: text(artist), album: albumName,
+                              duration: length, url: url)
+            return Self.key(track) == id ? track : nil
+        }
+        guard kind == "y", Track.isVideoId(id) else { return nil }
         return Track.youtube(id: id, title: name, artist: text(artist), album: albumName.isEmpty ? nil : albumName, duration: length)
     }
 
@@ -179,7 +243,7 @@ enum LinkImport {
     static func load(_ text: String, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> SharedPlaylist {
         switch kind(of: text) {
         case .shared:
-            return try ShareCodec.readLink(text)
+            return try await ShareCodec.openLink(text)
         case .youtubePlaylist(let id):
             let page = try await YTMusic.playlist(id)
             var tracks = page.tracks

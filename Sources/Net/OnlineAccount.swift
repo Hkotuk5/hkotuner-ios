@@ -3,13 +3,15 @@ import Foundation
 import Security
 
 struct OnlineAccount: Codable, Equatable {
-    private static let serverAddress = "https://146.103.57.133"
+    private static let serverAddress = "https://api.hkot.uk"
     let server: URL
     let username: String
     private let token: String
 
     var identity: String {
-        let hash = SHA256.hash(data: Data("\(server.absoluteString)|\(username.lowercased())".utf8))
+        // Retain the device journal across the move to the public API hostname.
+        let origin = server.absoluteString == Self.serverAddress ? "https://146.103.57.133" : server.absoluteString
+        let hash = SHA256.hash(data: Data("\(origin)|\(username.lowercased())".utf8))
         return "online-" + hash.prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -98,6 +100,17 @@ struct OnlineAccount: Codable, Equatable {
         return Self(server: url, username: reply.username, token: reply.token)
     }
 
+    func createPlaylistLink(name: String, tracks: [Track]) async throws -> URL {
+        struct Snapshot: Encodable { let name: String; let tracks: [Track] }
+        struct Reply: Decodable { let code: String }
+        let body = try JSONEncoder().encode(Snapshot(name: name, tracks: tracks))
+        let data = try await Self.send("shares", server: server, token: token, body: body)
+        let code = try JSONDecoder().decode(Reply.self, from: data).code
+        let text = ShareCodec.shortBase + code
+        guard ShareCodec.shortCode(text) == code, let url = URL(string: text) else { throw Failure.server }
+        return url
+    }
+
     func exchange(_ payload: Data) async throws -> Data {
         guard payload.count <= 24 * 1024 * 1024 else { throw Failure.tooLarge }
         return try await Self.send("sync", server: server, token: token, body: payload)
@@ -165,6 +178,8 @@ struct OnlineAccount: Codable, Equatable {
                 throw HKError("Компьютер уже не в сети.")
             }
             throw HKError("Для выбора ПК обнови сервер hkotuner.")
+        case 409 where action == "shares": throw HKError("Хранилище ссылок аккаунта заполнено.")
+        case 400 where action == "shares": throw HKError("Сервер не принял песни в этом плейлисте.")
         case 409: throw action == "register" ? Failure.usernameTaken : Failure.tooManyDevices
         case 413: throw Failure.tooLarge
         case 429: throw Failure.tooManyAttempts

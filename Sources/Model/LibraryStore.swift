@@ -183,7 +183,13 @@ final class LibraryStore: ObservableObject {
     /// a shared, imported or found playlist kept as one of the listener's own
     @discardableResult
     func keep(_ shared: SharedPlaylist) -> String {
-        createPlaylist(shared.name, tracks: shared.tracks)
+        guard let code = shared.code else { return createPlaylist(shared.name, tracks: shared.tracks) }
+        let id = "share-" + code
+        if playlist(id) == nil {
+            let playlist = Playlist(id: id, name: shared.name, tracks: shared.tracks, createdAt: Self.nowMs())
+            change { $0.playlists.insert(playlist, at: 0) }
+        }
+        return id
     }
 
     /// the YouTube Music account's likes and playlists, added to what is here.

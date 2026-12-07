@@ -112,10 +112,35 @@ final class ShareTests: XCTestCase {
     /// made in the desktop's format: raw DEFLATE, base64url, a SoundCloud row among YouTube ones
     let desktopLink = "https://hkot.uk/hkotuner/p/#1.q1bKU7JSujDlwr6LDRf2Xdh8YYOSjlKJklV0tFIlkJUSWG5SbhmeHpEcCOT5pZalFim45-flJSq4Z5alKkTmlyqEFgBlgjKTsxUci0tyUoG6jAyNY3WilYqB4olFJZnFJfolRYnJ2UBusDOQcFTSMTQwAMuV5xdlF-tW6OYkFqWn6mUVpCuBNIIsrgyIjCooDy7wzgUqVwrJT08tyQDa7ZZfBHIDho0GprGxtQA"
 
+    func testDesktopShortCodeFormats() {
+        let code = "Ab_-0123456789cd"
+        for prefix in ["https://hkot.uk/p/", ShareCodec.base, "hkotuner://p/"] {
+            XCTAssertEqual(ShareCodec.shortCode(prefix + code + "/"), code)
+            XCTAssertEqual(LinkImport.kind(of: prefix + code), .shared)
+        }
+        XCTAssertNil(ShareCodec.shortCode("https://example.com/p/" + code))
+        XCTAssertNil(ShareCodec.shortCode("hkotuner://p/" + code + "?x"))
+        XCTAssertNil(ShareCodec.shortCode("hkotuner://p/../" + code))
+    }
+
+    @MainActor
+    func testSavingSnapshotAgainAfterRestartKeepsOneCopy() {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let song = Track.youtube(id: "dQw4w9WgXcQ", title: "Test", artist: "Artist")
+        let incoming = SharedPlaylist(name: "Mix", tracks: [song], code: "Ab_-0123456789cd", sender: "Sender")
+        let first = LibraryStore(fileURL: file)
+        let id = first.keep(incoming)
+        first.renamePlaylist(id, to: "My copy")
+        let restored = LibraryStore(fileURL: file)
+        XCTAssertEqual(restored.keep(incoming), id)
+        XCTAssertEqual(restored.library.playlists.map(\.name), ["My copy"])
+    }
+
     func testReadsTheDesktopLink() throws {
         let shared = try ShareCodec.readLink(desktopLink)
         XCTAssertEqual(shared.name, "Дорога")
-        XCTAssertEqual(shared.tracks.map(\.videoId), ["dQw4w9WgXcQ", "yPYZpwSpKmA"], "SoundCloud stays on the computer")
+        XCTAssertEqual(shared.tracks.compactMap(\.videoId), ["dQw4w9WgXcQ", "yPYZpwSpKmA"])
         XCTAssertEqual(shared.tracks.first?.duration, 213)
         XCTAssertTrue(ShareCodec.isLink("hkotuner://p/1.q1bK"))
         XCTAssertFalse(ShareCodec.isLink("https://example.com/#2.abc"))

@@ -1,5 +1,39 @@
 import SwiftUI
 
+struct WelcomeAccountView: View {
+    @ObservedObject private var sync = DeviceSync.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 48, weight: .semibold)).foregroundStyle(Theme.accent)
+                    .accessibilityHidden(true)
+                Text("Добро пожаловать в hkotuner")
+                    .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text("Войди с тем же аккаунтом, что на ПК, чтобы видеть общую статистику и делиться плейлистами.")
+                    .foregroundStyle(.secondary)
+                VStack(spacing: 12) {
+                    NavigationLink { OnlineAccountView(startScreen: true) } label: {
+                        Text("Войти").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    NavigationLink { OnlineAccountView(startScreen: true, registering: true) } label: {
+                        Text("Создать аккаунт").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    Button("Слушать без аккаунта") { sync.continueAsGuest() }
+                }
+                .controlSize(.large)
+            }
+            .padding(28)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+        }
+        .background(ScreenBackground())
+    }
+}
+
 struct OnlineAccountView: View {
     private let startScreen: Bool
     @Environment(\.dismiss) private var dismiss
@@ -12,7 +46,8 @@ struct OnlineAccountView: View {
     @State private var working = false
     @State private var note: String?
 
-    init(startScreen: Bool = false) {
+    init(startScreen: Bool = false, registering: Bool = false) {
+        _registering = State(initialValue: registering)
         self.startScreen = startScreen
     }
 
@@ -56,7 +91,7 @@ struct OnlineAccountView: View {
                     Button(registering ? "Уже есть аккаунт" : "Создать аккаунт") { switchForm() }
                         .disabled(working)
                 } footer: {
-                    Text(registering ? "Пароль от 12 символов. Аккаунт синхронизирует статистику и профиль."
+                    Text(registering ? "Логин: 3–24 латинские буквы, цифры или . _ -. Пароль: от 12 символов."
                         : "Статистика и профиль доступны на устройствах аккаунта. Библиотека остаётся на телефоне.")
                 }
                 Section {
@@ -73,7 +108,7 @@ struct OnlineAccountView: View {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(startScreen ? "hkotuner" : "Онлайн-аккаунт")
+        .navigationTitle(startScreen ? (registering ? "Регистрация" : "Вход в hkotuner") : "Онлайн-аккаунт")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: working)
         .onAppear {
             if let current = sync.onlineUsername { username = current }

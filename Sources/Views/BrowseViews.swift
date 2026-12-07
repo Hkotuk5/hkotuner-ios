@@ -162,11 +162,8 @@ struct AlbumView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                if let page, !page.tracks.isEmpty, let link = URL(string: ShareCodec.makeLink(name: page.title, tracks: page.tracks)) {
-                    ShareLink(item: link) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .accessibilityLabel("Поделиться")
+                if let page, !page.tracks.isEmpty {
+                    PlaylistShareButton(name: page.title, tracks: page.tracks).labelStyle(.iconOnly)
                 }
             }
         }

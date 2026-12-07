@@ -17,7 +17,7 @@ struct ListenerProfile: Codable, Equatable {
 final class DeviceSync: ObservableObject {
     static let shared = DeviceSync()
     static let refreshID = "uk.hkot.hkotuner.account-sync"
-    private static let guestKey = "sync.continueAsGuest"
+    private static let guestKey = "welcome.continueAsGuest"
 
     @Published private(set) var profile: ListenerProfile?
     @Published private(set) var onlineUsername: String?
