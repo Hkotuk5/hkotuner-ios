@@ -1,6 +1,24 @@
 import AVFoundation
 
 enum OfflineCompression {
+    /// Publish the new filename before retiring the original so an interrupted update stays playable.
+    static func install(_ copy: URL, replacing original: URL, updateIndex: (URL) throws -> Void) throws -> Int64 {
+        let fm = FileManager.default
+        let before = try original.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let after = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard after > 0, after < before else { return 0 }
+        if original.pathExtension.lowercased() == "m4a" {
+            _ = try fm.replaceItemAt(original, withItemAt: copy)
+        } else {
+            let target = original.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".m4a")
+            try fm.moveItem(at: copy, to: target)
+            do { try updateIndex(target) }
+            catch { try? fm.removeItem(at: target); throw error }
+            try fm.removeItem(at: original)
+        }
+        return Int64(before - after)
+    }
+
     /// Returns a temporary AAC copy only when it saves space. The caller owns that copy.
     static func compact(_ source: URL, bitrate: Int) throws -> URL? {
         guard bitrate > 0 else { return nil }

@@ -307,7 +307,49 @@ final class Downloads: ObservableObject {
         }
     }
 
+    @Published private(set) var compressing = false
+    @Published private(set) var compressionStatus: String?
+
+    func compressStoredSongs(_ files: [URL], kbps: Int) async {
+        guard !compressing, running.isEmpty, [64, 128].contains(kbps) else { return }
+        compressing = true
+        defer { compressing = false }
+        var saved: Int64 = 0
+        var changed = 0
+        var skipped = 0
+        var failed = 0
+        for (index, file) in files.enumerated() {
+            compressionStatus = "Обработано \(index) из \(files.count)"
+            guard file.deletingLastPathComponent().standardizedFileURL.path == Self.folder.standardizedFileURL.path,
+                  LocalFiles.extensions.contains(file.pathExtension.lowercased()),
+                  let properties = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  properties.isRegularFile == true, properties.isSymbolicLink != true else { skipped += 1; continue }
+            let indexed = entries.contains { !$0.hls && $0.url.standardizedFileURL == file.standardizedFileURL }
+            let legacy = file.pathExtension.lowercased() == "m4a" && Track.isVideoId(file.deletingPathExtension().lastPathComponent)
+            guard indexed || legacy else { skipped += 1; continue }
+            do {
+                let copy = try await Task.detached(priority: .utility) {
+                    try OfflineCompression.compact(file, bitrate: kbps * 1000)
+                }.value
+                guard let copy else { skipped += 1; continue }
+                defer { try? FileManager.default.removeItem(at: copy) }
+                let bytes = try OfflineCompression.install(copy, replacing: file) { target in
+                    let updated = self.entries.map { entry in
+                        !entry.hls && entry.url.standardizedFileURL == file.standardizedFileURL
+                            ? Entry(track: entry.track, path: target.lastPathComponent, hls: false) : entry
+                    }
+                    try self.save(updated)
+                }
+                if bytes > 0 { saved += bytes; changed += 1 } else { skipped += 1 }
+            } catch { failed += 1 }
+        }
+        let size = saved == 0 ? "0 Б" : ByteCountFormatter.string(fromByteCount: saved, countStyle: .file)
+        compressionStatus = "Освобождено \(size). Сжато: \(changed). Пропущено: \(skipped)."
+        if failed > 0 { compressionStatus? += " Ошибок: \(failed)." }
+    }
+
     func clearStoredSongs(_ files: [URL]) throws {
+        guard !compressing else { throw HKError("Дождись завершения сжатия.") }
         guard running.isEmpty else { throw HKError("Дождись завершения загрузок песен.") }
         let packages = Set(storagePackages.map(\.standardizedFileURL))
         let folder = Self.folder.standardizedFileURL.path
@@ -322,6 +364,7 @@ final class Downloads: ObservableObject {
     }
 
     func remove(_ track: Track) throws {
+        guard !compressing else { throw HKError("Дождись завершения сжатия.") }
         if let entry = entries.first(where: { $0.track.id == track.id }) {
             if FileManager.default.fileExists(atPath: entry.url.path) {
                 try FileManager.default.removeItem(at: entry.url)

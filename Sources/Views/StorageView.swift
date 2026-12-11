@@ -6,6 +6,7 @@ struct StorageView: View {
     @State private var pending: StorageGroup?
     @State private var error: String?
     @State private var revision = 0
+    @State private var chooseCompression = false
 
     var body: some View {
         List {
@@ -15,9 +16,16 @@ struct StorageView: View {
                     Section {
                         LabeledContent("Занято", value: ByteCountFormatter.string(
                             fromByteCount: items.reduce(0) { $0 + $1.bytes }, countStyle: .file))
+                        if group == .songs {
+                            Button("Сжать скачанные песни…") { chooseCompression = true }
+                                .disabled(items.isEmpty || downloads.compressing || !downloads.running.isEmpty)
+                            if let status = downloads.compressionStatus {
+                                Text(status).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
                         Button("Очистить", role: .destructive) { pending = group }
                             .accessibilityLabel("Очистить: " + group.rawValue)
-                            .disabled(items.isEmpty || (group == .songs && !downloads.running.isEmpty))
+                            .disabled(items.isEmpty || (group == .songs && (!downloads.running.isEmpty || downloads.compressing)))
                     } header: { Text(group.rawValue) }
                 }
             } else if error == nil { ProgressView("Подсчёт памяти…") }
@@ -30,7 +38,19 @@ struct StorageView: View {
         .navigationTitle("Память")
         .task(id: revision) { await refresh() }
         .onChange(of: downloads.running) { _ in revision += 1 }
+        .onChange(of: downloads.compressing) { if !$0 { revision += 1 } }
         .refreshable { await refresh() }
+        .confirmationDialog("Сжать скачанные песни?", isPresented: $chooseCompression, titleVisibility: .visible) {
+            ForEach([128, 64], id: \.self) { kbps in
+                Button("AAC · \(kbps) кбит/с") {
+                    let files = inventory?.items[.songs]?.map(\.url) ?? []
+                    Task { await downloads.compressStoredSongs(files, kbps: kbps) }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("iPhone заменит файлы меньшими копиями. 128 кбит/с лучше сохраняет звук, 64 кбит/с экономит больше места. Пакеты HLS будут пропущены.")
+        }
         .alert(item: $pending) { group in
             let detail: String
             switch group {
