@@ -73,7 +73,7 @@ final class LibraryStore: ObservableObject {
                 $0.disliked.removeAll { $0.id == track.id }
             }
             if offlineLikes, Downloads.supports(track) {
-                Task(priority: .utility) { try? await Downloads.shared.keep(track) }
+                Task(priority: .utility) { try? await Downloads.shared.keepForLibrary(track) }
             }
         }
     }

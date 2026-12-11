@@ -10,6 +10,7 @@ struct NowPlayingView: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var audio = AudioSettings.shared
+    @State private var offlineTrack: Track?
     @State private var picking = false
     @State private var pane = Pane.cover
     @State private var showEqualizer = false
@@ -78,7 +79,8 @@ struct NowPlayingView: View {
             PlaybackDevicePicker()
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $picking) {
+        .sheet(item: $offlineTrack) { OfflineSourceView(track: $0) }
+            .sheet(isPresented: $picking) {
             if let track = player.current { PlaylistPicker(tracks: [track]) }
         }
         .sheet(isPresented: $showEqualizer) {
@@ -375,7 +377,7 @@ struct NowPlayingView: View {
     private func moreMenu(_ track: Track) -> some View {
         Menu {
             Button { picking = true } label: { Label("В плейлист…", systemImage: "text.badge.plus") }
-            DownloadAction(track: track)
+            DownloadAction(track: track) { offlineTrack = track }
             if track.isYouTube {
                 Button { showArtist = true } label: { Label("Исполнитель", systemImage: "person") }
                 Button { player.playSingle(track) } label: { Label("Похожие треки", systemImage: "dot.radiowaves.left.and.right") }

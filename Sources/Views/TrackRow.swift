@@ -59,6 +59,7 @@ struct TrackMenu: ViewModifier {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
     let track: Track
+    @State private var offlineTrack: Track?
     @State private var picking = false
     @State private var showArtist = false
 
@@ -72,7 +73,7 @@ struct TrackMenu: ViewModifier {
                         ? Label("Убрать из любимых", systemImage: "heart.slash")
                         : Label("В любимые", systemImage: "heart")
                 }
-                DownloadAction(track: track)
+                DownloadAction(track: track) { offlineTrack = track }
                 Button { picking = true } label: { Label("В плейлист…", systemImage: "text.badge.plus") }
                 if track.isYouTube {
                     Button { player.playSingle(track) } label: {
@@ -91,6 +92,7 @@ struct TrackMenu: ViewModifier {
                     }
                 }
             }
+            .sheet(item: $offlineTrack) { OfflineSourceView(track: $0) }
             .sheet(isPresented: $picking) {
                 PlaylistPicker(tracks: [track])
             }

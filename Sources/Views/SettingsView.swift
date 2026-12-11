@@ -281,24 +281,16 @@ struct SettingsView: View {
         downloading = (0, tracks.count)
         Task {
             var failed = 0
-            var youtubeBlock: YouTubeDownloadBlock?
             for (i, track) in tracks.enumerated() {
                 do {
-                    try await downloads.keep(track, youtubeBlock: youtubeBlock)
-                } catch let block as YouTubeDownloadBlock {
-                    youtubeBlock = block
-                    failed += 1
+                    try await downloads.keepForLibrary(track)
                 } catch {
                     failed += 1
                 }
                 downloading = (i + 1, tracks.count)
             }
             downloading = nil
-            if let youtubeBlock {
-                note = "Не скачалось \(songsText(failed)). \(youtubeBlock.localizedDescription)"
-            } else {
-                note = failed == 0 ? "Готово" : "Не скачалось \(songsText(failed))."
-            }
+            note = failed == 0 ? "Готово" : "Требуют выбора записи: \(failed). Открой меню песни → Скачать."
             measure()
         }
     }

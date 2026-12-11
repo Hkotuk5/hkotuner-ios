@@ -123,14 +123,58 @@ final class Downloads: ObservableObject {
         } else {
             remote = try await EmbeddedAudioResolver.address(for: track, download: true)
         }
+        try await store(remote, for: track)
+    }
+
+    func keep(_ track: Track, recording: Track) async throws {
+        guard recording.isSoundCloud else { throw HKError("Выбери запись SoundCloud") }
+        guard source(for: track) == nil else { return }
+        guard running.insert(track.id).inserted else { throw HKError("Песня уже скачивается") }
+        defer { running.remove(track.id) }
+        let address = try await EmbeddedAudioResolver.address(for: recording, download: true)
+        try await store(address, for: track)
+    }
+
+    func keepForLibrary(_ track: Track) async throws {
+        guard source(for: track) == nil, !running.contains(track.id) else { return }
+        guard track.isYouTube, track.videoId.flatMap(AudioCache.localFile) == nil else {
+            try await keep(track)
+            return
+        }
+        let results = try await EmbeddedAudioResolver.searchSoundCloud("\(track.artist) \(track.title)")
+        let matches = results.filter { Self.matchesRecording(track, $0) }
+        guard matches.count == 1, let recording = matches.first else {
+            throw HKError("Выбери запись или файл в меню песни")
+        }
+        try await keep(track, recording: recording)
+    }
+
+    nonisolated static func matchesRecording(_ original: Track, _ candidate: Track) -> Bool {
+        func normalized(_ value: String) -> String {
+            value.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        }
+        let artist = normalized(original.artist)
+        let title = normalized(original.title)
+        guard !artist.isEmpty, !title.isEmpty, let a = original.duration, let b = candidate.duration,
+              a > 0, b > 0, abs(a - b) <= 3 else { return false }
+        return artist == normalized(candidate.artist) && title == normalized(candidate.title)
+    }
+
+    func keep(_ track: Track, file: URL) async throws {
+        guard source(for: track) == nil else { return }
+        guard running.insert(track.id).inserted else { throw HKError("Песня уже скачивается") }
+        defer { running.remove(track.id) }
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        try await saveFile(file, for: track, format: file.pathExtension.lowercased(), move: false)
+    }
+
+    private func store(_ remote: EmbeddedAudioResolver.AudioAddress, for track: Track) async throws {
         if remote.hls {
             try await downloadHLS(remote.url, track: track)
         } else {
             let (temp, response) = try await URLSession.shared.download(from: remote.url)
             defer { try? FileManager.default.removeItem(at: temp) }
-            if track.isYouTube, (response as? HTTPURLResponse)?.statusCode == 429 {
-                throw YouTubeDownloadBlock.rateLimited
-            }
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   http.url?.scheme == "https" else { throw HKError("Не удалось скачать аудиофайл") }
             try await saveFile(temp, for: track, format: remote.format ?? "m4a", move: true)
@@ -138,7 +182,7 @@ final class Downloads: ObservableObject {
     }
 
     private func saveFile(_ source: URL, for track: Track, format: String, move: Bool) async throws {
-        guard ["mp3", "m4a", "aac"].contains(format) else { throw HKError("Этот формат нельзя скачать") }
+        guard LocalFiles.extensions.contains(format) else { throw HKError("Этот формат аудио не поддерживается") }
         let digest = SHA256.hash(data: Data(track.id.utf8)).map { String(format: "%02x", $0) }.joined()
         let entry = Entry(track: track, path: "\(digest).\(format)", hls: false)
         if FileManager.default.fileExists(atPath: entry.url.path) {
@@ -147,7 +191,8 @@ final class Downloads: ObservableObject {
         if move { try FileManager.default.moveItem(at: source, to: entry.url) }
         else { try FileManager.default.copyItem(at: source, to: entry.url) }
         do {
-            guard try await AVURLAsset(url: entry.url).load(.isPlayable) else {
+            let asset = AVURLAsset(url: entry.url)
+            guard try await asset.load(.isPlayable), !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else {
                 throw HKError("Не удалось прочитать скачанный аудиофайл")
             }
             try save([entry] + entries.filter { $0.track.id != track.id })
