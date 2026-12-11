@@ -1,8 +1,37 @@
+import Foundation
 import AVFoundation
 import Combine
 import MediaPlayer
 import SwiftUI
 import UIKit
+
+struct WaveTuning {
+    static func legacy(_ mode: String?) -> Double {
+        switch mode {
+        case "familiar": return 35
+        case "discover": return 85
+        default: return 60
+        }
+    }
+
+    static func query(_ genre: String, defaults: UserDefaults = .standard) -> String {
+        var words = genre.isEmpty ? [] : [genre]
+        let mood = defaults.object(forKey: "wave.mood") as? Double ?? 50
+        let energy = defaults.object(forKey: "wave.energy") as? Double ?? 50
+        if mood <= 35 { words.append("melancholic") }
+        if mood >= 65 { words.append("happy") }
+        if energy <= 35 { words.append("chill") }
+        if energy >= 65 { words.append("energetic") }
+        return words.joined(separator: " ")
+    }
+
+    static func familiarCount(_ limit: Int, defaults: UserDefaults = .standard) -> Int {
+        let value = defaults.object(forKey: "wave.discovery") as? Double ?? -1
+        let percent = value < 0 ? legacy(defaults.string(forKey: "wave.mode")) : min(100, value)
+        return Int((Double(limit) * (100 - percent) / 100).rounded())
+    }
+}
+
 
 /// The queue and what plays it: files on the phone go through AVAudioEngine
 /// (equalizer, levelling), a stream iOS reads itself (HLS) goes through
@@ -229,8 +258,11 @@ final class Player: ObservableObject {
             do {
                 var seed = seeds.randomElement()
                 let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
-                if !genre.isEmpty || seed == nil {
-                    seed = try await YTMusic.search(genre.isEmpty ? "popular songs" : genre, limit: 10).randomElement()
+                let query = WaveTuning.query(genre)
+                if !query.isEmpty || seed == nil {
+                    let results = try await YTMusic.search(query.isEmpty ? "popular songs" : query + " songs", limit: 10)
+                    let hidden = Set(self.library.library.disliked.map(\.id))
+                    seed = results.filter { !hidden.contains($0.id) }.randomElement() ?? seed
                 }
                 guard let id = seed?.videoId else { throw HKError("Не нашлось, с чего начать волну") }
                 let radio = try await YTMusic.radio(videoId: id)
@@ -940,12 +972,7 @@ final class Player: ObservableObject {
         let candidates = filterForRadio(genre.isEmpty ? radio + known : radio, skipping: skipping)
         let familiar = candidates.filter { knownIDs.contains($0.id) }.shuffled()
         let discoveries = candidates.filter { !knownIDs.contains($0.id) }.shuffled()
-        let target: Int
-        switch UserDefaults.standard.string(forKey: "wave.mode") {
-        case "familiar": target = limit * 2 / 3
-        case "discover": target = limit / 6
-        default: target = limit * 5 / 12
-        }
+        let target = WaveTuning.familiarCount(limit)
         let count = min(familiar.count, max(target, limit - discoveries.count))
         return (Array(familiar.prefix(count)) + Array(discoveries.prefix(limit - count))).shuffled()
     }
