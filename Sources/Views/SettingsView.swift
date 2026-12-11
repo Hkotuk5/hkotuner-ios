@@ -17,8 +17,6 @@ struct SettingsView: View {
     @AppStorage("accent.custom") private var customAccent = "#f0a640"
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("accent.fromCover") private var coverAccent = false
-    @State private var cacheBytes: Int64 = 0
-    @State private var offlineBytes: Int64 = 0
     @State private var downloading: (done: Int, total: Int)?
     @State private var importing = false
     @State private var exportURL: URL?
@@ -37,16 +35,14 @@ struct SettingsView: View {
                 NavigationLink { SettingsView(category: "Звук и плеер") } label: { Label("Звук и плеер", systemImage: "slider.vertical.3") }
                 NavigationLink { WaveOptionsView() } label: { Label("Моя волна", systemImage: "waveform") }
                 NavigationLink { SettingsView(category: "Оформление") } label: { Label("Оформление", systemImage: "paintpalette") }
-                NavigationLink { SettingsView(category: "Загрузки и память") } label: { Label("Загрузки и память", systemImage: "arrow.down.circle") }
+                NavigationLink { StorageView() } label: { Label("Память", systemImage: "internaldrive") }
+                NavigationLink { SettingsView(category: "Загрузки") } label: { Label("Загрузки", systemImage: "arrow.down.circle") }
                 NavigationLink { SettingsView(category: "Данные и приложение") } label: { Label("Данные и приложение", systemImage: "externaldrive") }
             } else if category == "Профиль и аккаунты" {
             Section("Профиль") {
                 ListenerProfileSettings()
                 NavigationLink { OnlineAccountView() } label: {
                     Label("Онлайн-аккаунт", systemImage: "cloud")
-                }
-                NavigationLink { DeviceSettingsView() } label: {
-                    Label("Синхронизация", systemImage: "arrow.triangle.2.circlepath")
                 }
             }
 
@@ -101,7 +97,7 @@ struct SettingsView: View {
                 }
             }
 
-            } else if category == "Загрузки и память" {
+            } else if category == "Загрузки" {
             Section {
                 Toggle("Любимые — без интернета", isOn: Binding(
                     get: { library.offlineLikes },
@@ -117,12 +113,6 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(downloading != nil)
-                LabeledContent("На телефоне", value: "\(songsText(downloads.tracks(in: library.library).count)) · \(size(offlineBytes))")
-                LabeledContent("Кэш недавних", value: size(cacheBytes))
-                Button("Очистить кэш", role: .destructive) {
-                    AudioCache.clearCache()
-                    measure()
-                }
             } header: {
                 Text("Офлайн")
             } footer: {
@@ -181,7 +171,6 @@ struct SettingsView: View {
         .screenBackground()
         .navigationTitle(category ?? "Настройки")
         .onAppear {
-            measure()
             configChecked = ClientConfigStore.shared.lastChecked
         }
         .sheet(isPresented: $signingIn) { SignInView() }
@@ -263,15 +252,6 @@ struct SettingsView: View {
         }
     }
 
-    private func measure() {
-        cacheBytes = AudioCache.bytes(in: AudioCache.cacheDir)
-        offlineBytes = AudioCache.bytes(in: AudioCache.offlineDir)
-    }
-
-    private func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
     private func downloadLiked() {
         let tracks = library.library.liked.filter { Downloads.supports($0) && downloads.source(for: $0) == nil }
         guard !tracks.isEmpty else {
@@ -291,7 +271,6 @@ struct SettingsView: View {
             }
             downloading = nil
             note = failed == 0 ? "Готово" : "Требуют выбора записи: \(failed). Открой меню песни → Скачать."
-            measure()
         }
     }
 }

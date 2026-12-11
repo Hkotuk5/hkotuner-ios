@@ -12,17 +12,21 @@ struct TunerAccountView: View {
     @State private var message = ""
     @State private var editingAddress = false
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showPassword = false
+
     var body: some View {
         Form {
             if let session = account.session {
                 Section("Профиль") { LabeledContent("Логин", value: session.username) }
                 if let mail = account.mail {
                     if let verified = mail.verified {
-                        Section("Почта для восстановления") { Text(verified) }
+                        Section("Почта для восстановления") { PrivateAddress(address: verified) }
                     }
                     if let pending = mail.pending, !editingAddress {
                         Section("Подтверди почту") {
-                            Text("Введи код из письма на \(pending). Он действует 15 минут.")
+                            PrivateAddress(address: pending)
+                            Text("Введи код из письма. Он действует 15 минут.")
                             codeField
                             Button("Подтвердить") { run {
                                 try await account.request("email/verify", ["code": code], signed: true)
@@ -39,7 +43,7 @@ struct TunerAccountView: View {
                         Section("Добавить почту") {
                             Text("Подтверди почту, чтобы восстановить доступ, если забудешь пароль.")
                             emailField
-                            SecureField("Текущий пароль", text: $password).textContentType(.password)
+                            passwordField("Текущий пароль", type: .password)
                             Button("Получить код") { run {
                                 try await account.request("email", ["email": email, "password": password], signed: true)
                                 password = ""
@@ -60,7 +64,7 @@ struct TunerAccountView: View {
                     emailField
                     if mode == .reset {
                         codeField
-                        SecureField("Новый пароль", text: $password).textContentType(.newPassword)
+                        passwordField("Новый пароль", type: .newPassword)
                         Button("Сменить пароль") { run {
                             try await account.request("email/reset", ["email": email, "code": code, "password": password])
                             select(.login)
@@ -79,10 +83,11 @@ struct TunerAccountView: View {
                     TextField("Логин", text: $username).textContentType(.username)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     if mode == .register { emailField }
-                    SecureField("Пароль", text: $password).textContentType(mode == .register ? .newPassword : .password)
+                    passwordField("Пароль", type: mode == .register ? .newPassword : .password)
                     Button(mode == .register ? "Создать аккаунт" : "Войти") { run {
                         try await account.signIn(name: username, password: password, email: mode == .register ? email : nil)
                         password = ""
+                        showPassword = false
                     } }.disabled(username.isEmpty || password.isEmpty || (mode == .register && email.isEmpty))
                     Button(mode == .register ? "Уже есть аккаунт" : "Зарегистрироваться") {
                         select(mode == .register ? .login : .register)
@@ -93,12 +98,25 @@ struct TunerAccountView: View {
             if busy { ProgressView() }
             if !message.isEmpty { Text(message).font(.footnote) }
         }
+        .onChange(of: scenePhase) { if $0 != .active { showPassword = false } }
+        .onDisappear { showPassword = false }
         .disabled(busy)
         .navigationTitle("Аккаунт hkotuner")
         .task {
             account.reloadSession()
             guard account.session != nil else { return }
             do { try await account.refresh() } catch { message = error.localizedDescription }
+        }
+    }
+
+    private func passwordField(_ title: String, type: UITextContentType) -> some View {
+        HStack {
+            Group {
+                if showPassword { TextField(title, text: $password) }
+                else { SecureField(title, text: $password) }
+            }
+            .textContentType(type).textInputAutocapitalization(.never).autocorrectionDisabled()
+            VisibilityButton(visible: $showPassword, subject: "пароль")
         }
     }
 
@@ -111,6 +129,7 @@ struct TunerAccountView: View {
             .textInputAutocapitalization(.characters).autocorrectionDisabled()
     }
     private func select(_ next: Mode) {
+        showPassword = false
         mode = next
         password = ""
         code = ""
@@ -125,5 +144,35 @@ struct TunerAccountView: View {
             defer { busy = false }
             do { try await action() } catch { message = error.localizedDescription }
         }
+    }
+}
+
+private struct PrivateAddress: View {
+    let address: String
+    @State private var visible = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        HStack {
+            Text(visible ? address : "••••••••").accessibilityLabel(visible ? address : "Почта скрыта")
+            Spacer()
+            VisibilityButton(visible: $visible, subject: "почту")
+        }
+        .onChange(of: scenePhase) { if $0 != .active { visible = false } }
+        .onChange(of: address) { _ in visible = false }
+        .onDisappear { visible = false }
+    }
+}
+
+private struct VisibilityButton: View {
+    @Binding var visible: Bool
+    let subject: String
+
+    var body: some View {
+        Button { visible.toggle() } label: {
+            Image(systemName: visible ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel((visible ? "Скрыть " : "Показать ") + subject)
     }
 }

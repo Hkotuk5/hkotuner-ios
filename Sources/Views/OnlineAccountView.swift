@@ -39,7 +39,7 @@ struct OnlineAccountView: View {
                     }
                         .disabled(working)
                 } footer: {
-                    Text("Локальная медиатека и синхронизация по Wi-Fi доступны без аккаунта.")
+                    Text("Локальная медиатека доступна без аккаунта.")
                 }
             }
             if let message = note ?? sync.error {

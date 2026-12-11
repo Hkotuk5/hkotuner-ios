@@ -7,8 +7,6 @@ struct RootView: View {
     @ObservedObject private var sync = DeviceSync.shared
     @State private var showNowPlaying = false
     @State private var incoming: SharedPlaylist?
-    @State private var pendingPairing: (key: String, address: String?)?
-    @State private var confirmPairing = false
     @State private var tab = 0
     @State private var promptForEmail = false
     @State private var editingAccount = false
@@ -61,28 +59,6 @@ struct RootView: View {
             }
         }
 
-        .confirmationDialog("Подключить этот компьютер?", isPresented: $confirmPairing, titleVisibility: .visible) {
-            Button("Подключить") {
-                guard let pairing = pendingPairing else { return }
-                defer { pendingPairing = nil }
-                do {
-                    let sync = DeviceSync.shared
-                    try sync.pair(pairing.key, address: pairing.address)
-                    Task {
-                        let before = sync.lastSync
-                        await sync.sync()
-                        if sync.lastSync != before {
-                            player.message = "Компьютер синхронизирован"
-                        } else if let error = sync.error {
-                            player.message = error
-                        }
-                    }
-                } catch { player.message = error.localizedDescription }
-            }
-            Button("Отмена", role: .cancel) { pendingPairing = nil }
-        } message: {
-            Text("hkotuner будет обмениваться песнями, плейлистами, профилем и годовыми итогами в общей сети Wi-Fi.")
-        }
     }
 
     private func screen<V: View>(_ content: V, _ title: String, _ icon: String, _ tag: Int) -> some View {
@@ -104,13 +80,7 @@ struct RootView: View {
 
     /// a shared playlist: an hkotuner:// link from the share page, or a .hkplaylist file
     private func open(_ url: URL) {
-        if url.scheme?.lowercased() == "hkotuner", url.host == "pair",
-           let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-           let key = fields.first(where: { $0.name == "key" })?.value {
-            pendingPairing = (key, fields.first(where: { $0.name == "address" })?.value)
-            confirmPairing = true
-            return
-        }
+        if url.scheme?.lowercased() == "hkotuner", url.host == "pair" { return }
         if url.isFileURL {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }

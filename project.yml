@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.4.1"
-    CURRENT_PROJECT_VERSION: "11"
+    CURRENT_PROJECT_VERSION: "12"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Manual
 targets:
@@ -62,8 +62,6 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [audio, fetch]
         BGTaskSchedulerPermittedIdentifiers: [uk.hkot.hkotuner.lan-sync]
-        NSBonjourServices: [_hkotuner-sync._tcp]
-        NSLocalNetworkUsageDescription: hkotuner синхронизирует библиотеку и профиль с твоим компьютером по Wi-Fi.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

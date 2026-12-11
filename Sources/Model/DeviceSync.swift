@@ -1,6 +1,5 @@
 import BackgroundTasks
 import Foundation
-import Security
 import SwiftUI
 
 struct ListenerProfile: Codable, Equatable {
@@ -21,10 +20,8 @@ final class DeviceSync: ObservableObject {
     private static let guestKey = "sync.continueAsGuest"
 
     @Published private(set) var profile: ListenerProfile?
-    @Published private(set) var paired = false
     @Published private(set) var onlineUsername: String?
     @Published private(set) var needsAccount = true
-    @Published private(set) var desktopAddress: DesktopAddress?
     @Published private(set) var syncing = false
     @Published private(set) var lastSync: Date?
     @Published private(set) var error: String?
@@ -60,7 +57,6 @@ final class DeviceSync: ObservableObject {
 
     private let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     private var journal = Journal()
-    private var key: Data?
     private var online: OnlineAccount?
     private var scheduledOnlineSync: Task<Void, Never>?
     private var onlineChangesPending = false
@@ -79,17 +75,12 @@ final class DeviceSync: ObservableObject {
         online = OnlineAccount.load()
         onlineUsername = online?.username
         needsAccount = online == nil && !UserDefaults.standard.bool(forKey: Self.guestKey)
-        key = PairingKey.read()
-        paired = key != nil
-        if let key {
-            desktopAddress = UserDefaults.standard.string(forKey: Self.addressKey(key)).flatMap(DesktopAddress.init)
-        }
         restoreJournal()
     }
 
     private func restoreJournal() {
         journal = load(Journal.self, from: journalURL) ?? Journal()
-        let label = online?.identity ?? key.map(LanConnection.serviceLabel)
+        let label = online?.identity
         lastSync = journal.server == label ? journal.lastSync : nil
         remoteListening = journal.server == label ? journal.remoteListening : ListeningSummary()
     }
@@ -153,59 +144,8 @@ final class DeviceSync: ObservableObject {
         self.profile = profile
     }
 
-    func pair(_ text: String, address: String? = nil) throws {
-        guard online == nil else { throw HKError("Выйди из онлайн-аккаунта перед подключением к локальной сети") }
-        let code = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard code.hasPrefix("hk1."), code.count == 47,
-              let bytes = Data(base64Encoded: code.dropFirst(4).replacingOccurrences(of: "-", with: "+")
-                .replacingOccurrences(of: "_", with: "/") + "="), bytes.count == 32 else {
-            throw HKError("Вставь ключ синхронизации, скопированный в hkotuner на ПК")
-        }
-        let hint = address.flatMap(DesktopAddress.init)
-        if key != bytes {
-            try PairingKey.write(bytes)
-            key = bytes
-            paired = true
-            lastSync = nil
-            remoteListening = ListeningSummary()
-            desktopAddress = UserDefaults.standard.string(forKey: Self.addressKey(bytes)).flatMap(DesktopAddress.init)
-        }
-        if let hint { setAddress(hint, for: bytes) }
-        error = nil
-        schedule()
-    }
-
-    func saveDesktopAddress(_ text: String) throws {
-        guard let key else { return }
-        let response = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let address = DesktopAddress(response)
-        guard response.isEmpty || address != nil else { throw HKError("Введи локальный IPv4-адрес и порт из настроек hkotuner на ПК.") }
-        setAddress(address, for: key)
-        error = nil
-    }
-
-    private static func addressKey(_ key: Data) -> String { "lan.address." + LanConnection.serviceLabel(key) }
-
-    private func setAddress(_ address: DesktopAddress?, for key: Data) {
-        UserDefaults.standard.set(address?.text, forKey: Self.addressKey(key))
-        desktopAddress = address
-    }
-
-    func unpair() throws {
-        try PairingKey.remove()
-        if let key { setAddress(nil, for: key) }
-        key = nil
-        paired = false
-        if online == nil {
-            lastSync = nil
-            remoteListening = ListeningSummary()
-            error = nil
-            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshID)
-        }
-    }
-
     func schedule() {
-        guard !needsAccount, online != nil || paired else { return }
+        guard !needsAccount, online != nil else { return }
         let task = BGAppRefreshTaskRequest(identifier: Self.refreshID)
         task.earliestBeginDate = Date().addingTimeInterval(20 * 60)
         try? BGTaskScheduler.shared.submit(task)
@@ -270,86 +210,72 @@ final class DeviceSync: ObservableObject {
     }
 
     func sync() async {
-        let account = online
-        let localKey = account == nil ? key : nil
-        guard !needsAccount, let label = account?.identity ?? localKey.map(LanConnection.serviceLabel), !syncing else { return }
-        if account != nil {
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now >= onlineAllowedAt else {
-                scheduleOnlineChanges()
-                return
-            }
-            scheduledOnlineSync?.cancel()
-            scheduledOnlineSync = nil
-            onlineChangesPending = false
-            onlineAllowedAt = now + 3
+        guard !needsAccount, let account = online, !syncing else { return }
+        let label = account.identity
+        guard ProcessInfo.processInfo.systemUptime >= onlineAllowedAt else {
+            scheduleOnlineChanges()
+            return
         }
+        scheduledOnlineSync?.cancel()
+        scheduledOnlineSync = nil
+        onlineChangesPending = false
+        onlineAllowedAt = ProcessInfo.processInfo.systemUptime + 3
         syncing = true
         defer {
             syncing = false
             scheduleOnlineChanges()
         }
         do {
-            for _ in 0..<(account == nil ? 2 : 1) {
-                let library = SharedLibrary(LibraryStore.shared.library)
-                var next = journal
-                if next.server != label {
-                    next = Journal(device: journal.device, generation: journal.generation, server: label)
-                }
-                let sent: Request
-                if let pending = next.pending {
-                    sent = pending
-                } else {
-                    let listening = StatsStore.shared.localListening
-                    let changed = next.generation == 0 || next.lastSync == nil || library != next.baseline
-                        || profile != next.baseProfile || listening != next.localListening
-                    sent = Request(device: next.device, generation: changed ? next.generation + 1 : next.generation,
-                                   base: next.baseline, library: library, baseProfile: next.baseProfile,
-                                   profile: profile, listening: listening)
-                    if changed {
-                        next.pending = sent
-                        try persist(next)
-                    }
-                }
-                let payload = try JSONEncoder().encode(sent)
-                let data: Data
-                if let account {
-                    data = try await account.exchange(payload)
-                } else if let localKey {
-                    data = try await LanConnection(key: localKey, address: desktopAddress).send(payload)
-                } else { return }
-                try Task.checkCancellation()
-                guard !needsAccount, online == account, account != nil || key == localKey else { return }
-                let reply = try JSONDecoder().decode(Response.self, from: data)
-                let current = SharedLibrary(LibraryStore.shared.library)
-                let merged = SharedLibrary.merge(base: sent.library, local: reply.library, incoming: current)
-                if merged != current { try LibraryStore.shared.applySync(merged) }
-                if sent.profile == profile, let updated = reply.profile, updated != profile {
-                    try setProfile(updated)
-                }
-                next.pending = nil
-                next.baseline = reply.library
-                next.baseProfile = reply.profile
-                next.generation = sent.generation
-                next.remoteListening = reply.listening
-                next.localListening = sent.listening
-                next.lastSync = Date()
-                try persist(next)
-                lastSync = next.lastSync
-                if remoteListening != reply.listening { remoteListening = reply.listening }
-                error = nil
-                if account != nil && (merged != reply.library || profile != reply.profile) { onlineChangesPending = true }
-                if merged == reply.library, profile == reply.profile { break }
+            let library = SharedLibrary(LibraryStore.shared.library)
+            var next = journal
+            if next.server != label {
+                next = Journal(device: journal.device, generation: journal.generation, server: label)
             }
+            let sent: Request
+            if let pending = next.pending {
+                sent = pending
+            } else {
+                let listening = StatsStore.shared.localListening
+                let changed = next.generation == 0 || next.lastSync == nil || library != next.baseline
+                    || profile != next.baseProfile || listening != next.localListening
+                sent = Request(device: next.device, generation: changed ? next.generation + 1 : next.generation,
+                               base: next.baseline, library: library, baseProfile: next.baseProfile,
+                               profile: profile, listening: listening)
+                if changed {
+                    next.pending = sent
+                    try persist(next)
+                }
+            }
+            let payload = try JSONEncoder().encode(sent)
+            let data = try await account.exchange(payload)
+            try Task.checkCancellation()
+            guard !needsAccount, online == account else { return }
+            let reply = try JSONDecoder().decode(Response.self, from: data)
+            let current = SharedLibrary(LibraryStore.shared.library)
+            let merged = SharedLibrary.merge(base: sent.library, local: reply.library, incoming: current)
+            if merged != current { try LibraryStore.shared.applySync(merged) }
+            if sent.profile == profile, let updated = reply.profile, updated != profile {
+                try setProfile(updated)
+            }
+            next.pending = nil
+            next.baseline = reply.library
+            next.baseProfile = reply.profile
+            next.generation = sent.generation
+            next.remoteListening = reply.listening
+            next.localListening = sent.listening
+            next.lastSync = Date()
+            try persist(next)
+            lastSync = next.lastSync
+            if remoteListening != reply.listening { remoteListening = reply.listening }
+            error = nil
+            if merged != reply.library || profile != reply.profile { onlineChangesPending = true }
         } catch is CancellationError {
         } catch OnlineAccount.Failure.expired {
-            if let account { expireOnline(account) }
+            expireOnline(account)
         } catch {
-            guard !needsAccount, online == account, account != nil || key == localKey else { return }
-            if account != nil {
-                onlineAllowedAt = ProcessInfo.processInfo.systemUptime + 25
-                onlineChangesPending = true
-            }
+            guard !needsAccount, online == account else { return }
+            onlineAllowedAt = ProcessInfo.processInfo.systemUptime + 25
+            onlineChangesPending = true
             self.error = error.localizedDescription
         }
     }
@@ -369,37 +295,4 @@ final class DeviceSync: ObservableObject {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    private enum PairingKey {
-        private static let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "uk.hkot.hkotuner.lan-sync",
-            kSecAttrAccount as String: "desktop"
-        ]
-
-        static func read() -> Data? {
-            let options = query.merging([kSecReturnData as String: true]) { _, new in new }
-            var value: CFTypeRef?
-            guard SecItemCopyMatching(options as CFDictionary, &value) == errSecSuccess else { return nil }
-            return value as? Data
-        }
-
-        static func write(_ data: Data) throws {
-            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-            if status == errSecItemNotFound {
-                var attributes = query
-                attributes[kSecValueData as String] = data
-                attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-                try check(SecItemAdd(attributes as CFDictionary, nil))
-            } else { try check(status) }
-        }
-
-        static func remove() throws {
-            let status = SecItemDelete(query as CFDictionary)
-            if status != errSecItemNotFound { try check(status) }
-        }
-
-        private static func check(_ status: OSStatus) throws {
-            guard status == errSecSuccess else { throw HKError("Не удалось сохранить ключ синхронизации") }
-        }
-    }
 }

@@ -294,6 +294,27 @@ final class Downloads: ObservableObject {
         catch { try? FileManager.default.removeItem(at: entry.url); throw error }
     }
 
+    var storagePackages: [URL] {
+        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path + "/"
+        return entries.filter(\.hls).map(\.url).filter {
+            $0.pathExtension.lowercased() == "movpkg" && $0.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(home)
+        }
+    }
+
+    func clearStoredSongs(_ files: [URL]) throws {
+        guard running.isEmpty else { throw HKError("Дождись завершения загрузок песен.") }
+        let packages = Set(storagePackages.map(\.standardizedFileURL))
+        let folder = Self.folder.standardizedFileURL.path
+        defer { objectWillChange.send() }
+        for file in files {
+            let audioFile = file.deletingLastPathComponent().standardizedFileURL.path == folder
+                && LocalFiles.extensions.contains(file.pathExtension.lowercased())
+            guard audioFile || packages.contains(file.standardizedFileURL) else { continue }
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }
+        try save(entries.filter { FileManager.default.fileExists(atPath: $0.url.path) })
+    }
+
     func remove(_ track: Track) throws {
         if let entry = entries.first(where: { $0.track.id == track.id }) {
             if FileManager.default.fileExists(atPath: entry.url.path) {
