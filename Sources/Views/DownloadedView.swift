@@ -17,22 +17,19 @@ struct DownloadAction: View {
                 } label: { Label("Удалить скачанное", systemImage: "trash") }
             } else {
                 Button {
-                    if track.isYouTube, track.videoId.flatMap(AudioCache.localFile) == nil {
-                        chooseSource()
-                        return
-                    }
                     Task {
                         do {
-                            try await downloads.keep(track)
+                            try await downloads.keep(track, playing: player.playingAddress(for: track))
                             if downloads.source(for: track) != nil { player.message = "Скачано: \(track.title)" }
                         } catch is CancellationError {
-                        } catch let block as YouTubeDownloadBlock {
-                            if track.isYouTube { chooseSource() } else { player.message = block.localizedDescription }
                         } catch {
-                            if track.isYouTube { chooseSource() } else { player.message = "Не удалось скачать: \(error.localizedDescription)" }
+                            player.message = error.localizedDescription
                         }
                     }
                 } label: { Label("Скачать", systemImage: "arrow.down.circle") }
+                if track.isYouTube {
+                    Button(action: chooseSource) { Label("Выбрать другой источник", systemImage: "folder") }
+                }
             }
         }
     }

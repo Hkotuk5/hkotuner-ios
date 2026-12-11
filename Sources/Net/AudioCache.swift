@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 
 enum PlaybackSource {
     /// a whole file on the phone
@@ -21,6 +21,35 @@ actor AudioCache {
 
     private var inflight: [String: Task<PlaybackSource, Error>] = [:]
     private var transfers: [String: Task<URL, Error>] = [:]
+
+    /// Keep a complete M4A obtained from the playback resolver. Play and Save share the transfer.
+    func cachePlayback(_ url: URL, videoId: String) async throws -> URL {
+        if let file = Self.localFile(videoId) { return file }
+        if let transfer = transfers[videoId] { return try await transfer.value }
+        let task = Task {
+            let (temporary, response) = try await URLSession.shared.download(from: url)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.url?.scheme == "https" else { throw HKError("Не удалось получить аудиофайл целиком") }
+            let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+            try FileManager.default.moveItem(at: temporary, to: staged)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            let asset = AVURLAsset(url: staged)
+            guard !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else { throw HKError("В файле нет звука") }
+            let destination = Self.cacheFile(videoId)
+            try FileManager.default.moveItem(at: staged, to: destination)
+            Self.trim()
+            return destination
+        }
+        transfers[videoId] = task
+        defer { transfers[videoId] = nil }
+        return try await task.value
+    }
+
+    func pendingPlayback(_ videoId: String) async throws -> URL? {
+        if let transfer = transfers[videoId] { return try await transfer.value }
+        return Self.localFile(videoId)
+    }
 
     static let cacheDir: URL = folder(.cachesDirectory, "audio")
     static let offlineDir: URL = folder(.applicationSupportDirectory, "offline")

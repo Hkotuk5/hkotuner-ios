@@ -88,9 +88,18 @@ final class Downloads: ObservableObject {
         return result
     }
 
-    func keep(_ track: Track, youtubeBlock: YouTubeDownloadBlock? = nil) async throws {
+    func keep(_ track: Track, youtubeBlock: YouTubeDownloadBlock? = nil, playing: EmbeddedAudioResolver.AudioAddress? = nil) async throws {
         guard Self.supports(track), source(for: track) == nil, running.insert(track.id).inserted else { return }
         defer { running.remove(track.id) }
+
+        if let id = track.videoId, let file = try? await AudioCache.shared.pendingPlayback(id) {
+            try await saveFile(file, for: track, format: "m4a", move: false)
+            return
+        }
+        if let playing {
+            try await store(playing, for: track)
+            return
+        }
 
         let remote: EmbeddedAudioResolver.AudioAddress
         if track.isYouTube, let id = track.videoId {

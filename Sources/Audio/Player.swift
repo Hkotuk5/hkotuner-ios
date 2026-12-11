@@ -610,9 +610,10 @@ final class Player: ObservableObject {
                 UIApplication.shared.endBackgroundTask(background)
             }
             do {
-                let (source, buffered) = try await Player.source(for: track, warmed: warmed)
+                let (source, buffered, audio) = try await Player.source(for: track, warmed: warmed)
                 guard !Task.isCancelled, self.current?.id == track.id else { return }
                 try? AVAudioSession.sharedInstance().setActive(true)
+                self.downloadStream = audio.map { (track.id, $0) }
                 self.start(source, buffered: buffered, track: track, at: startAt)
                 self.isLoading = false
                 self.failures = 0
@@ -695,6 +696,13 @@ final class Player: ObservableObject {
         }
     }
 
+    private var downloadStream: (id: String, audio: EmbeddedAudioResolver.AudioAddress)?
+
+    func playingAddress(for track: Track) -> EmbeddedAudioResolver.AudioAddress? {
+        guard desktop == nil, !viaWeb, downloadStream?.id == track.id else { return nil }
+        return downloadStream?.audio
+    }
+
     private func start(_ source: PlaybackSource, buffered: BufferedStream?, track: Track, at: Double?) {
         if case .file(let url) = source {
             do {
@@ -752,6 +760,7 @@ final class Player: ObservableObject {
     }
 
     private func stopBackends() {
+        downloadStream = nil
         if backend == .web { web.stop() }
         viaWeb = false
         webAd = false
@@ -821,30 +830,36 @@ final class Player: ObservableObject {
             }
     }
 
-    private static func source(for track: Track, warmed: StreamRequest?) async throws -> (PlaybackSource, BufferedStream?) {
-        if let saved = Downloads.shared.source(for: track) { return (saved, nil) }
+    private static func source(for track: Track, warmed: StreamRequest?) async throws -> (PlaybackSource, BufferedStream?, EmbeddedAudioResolver.AudioAddress?) {
+        if let saved = Downloads.shared.source(for: track) { return (saved, nil, nil) }
         if track.isAudioStream {
             guard let url = track.audioStreamURL else { throw HKError("нужна прямая HTTPS-ссылка на аудио") }
-            return (.stream(url), try await buffered(warmed))
+            return (.stream(url), try await buffered(warmed), .init(url: url, format: url.pathExtension, hls: url.pathExtension.lowercased() == "m3u8"))
         }
         if track.isLocal {
             let file = LocalFiles.fileURL(track)
             guard FileManager.default.fileExists(atPath: file.path) else { throw HKError("файла больше нет на телефоне") }
-            return (.file(file), nil)
+            return (.file(file), nil, nil)
         }
         let id = track.videoId
         guard track.isSoundCloud || id != nil else { throw HKError("этот трек играет только на компьютере") }
-        if let id, let file = AudioCache.localFile(id) { return (.file(file), nil) }
+        if let id, let file = AudioCache.localFile(id) { return (.file(file), nil, nil) }
         do {
-            if let ready = try await buffered(warmed) {
-                return (.stream(ready.audio.url, duration: ready.audio.duration), ready)
+            let ready = try await buffered(warmed)
+            let audio: EmbeddedAudioResolver.AudioAddress
+            if let ready { audio = ready.audio }
+            else { audio = try await EmbeddedAudioResolver.address(for: track, download: false) }
+            if let id, !audio.hls, audio.format?.lowercased() == "m4a",
+               let file = try? await AudioCache.shared.cachePlayback(audio.url, videoId: id) {
+                return (.file(file), nil, nil)
             }
-            let audio = try await EmbeddedAudioResolver.address(for: track, download: false)
-            return (.stream(audio.url, duration: audio.duration), nil)
+            return (.stream(audio.url, duration: audio.duration), ready, audio)
         } catch {
             try Task.checkCancellation()
             guard !providerLimited(error), !track.isSoundCloud, let id else { throw error }
-            return (try await AudioCache.shared.playable(videoId: id, preferStream: true), nil)
+            let source = try await AudioCache.shared.playable(videoId: id, preferStream: true)
+            let audio: EmbeddedAudioResolver.AudioAddress? = source.url.isFileURL ? nil : .init(url: source.url, format: nil, hls: true)
+            return (source, nil, audio)
         }
     }
 
