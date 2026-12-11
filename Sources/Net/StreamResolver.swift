@@ -36,17 +36,17 @@ enum StreamResolver {
             ],
             what: "YouTube"
         )
-        return try parse(root, userAgent: client.userAgent)
+        return try parse(root, userAgent: client.userAgent, quality: .current)
     }
 
-    static func parse(_ root: Any, userAgent: String) throws -> ResolvedStream {
+    static func parse(_ root: Any, userAgent: String, quality: AudioQuality = .best) throws -> ResolvedStream {
         let status = JSONTree.string(root, "/playabilityStatus/status") ?? ""
         guard status == "OK" else {
             let reason = JSONTree.string(root, "/playabilityStatus/reason") ?? status
             if isBotCheck(reason) { throw BotCheckError() }
             throw HKError(reason.isEmpty ? "YouTube не отдал этот трек" : "YouTube: \(reason)")
         }
-        let best = pickAudio(root)
+        let best = pickAudio(root, quality: quality)
         let hls = JSONTree.string(root, "/streamingData/hlsManifestUrl").flatMap(URL.init(string:))
         guard best != nil || hls != nil else { throw HKError("у трека нет звука, который можно играть") }
         let loudness = (JSONTree.pointer(root, "/playerConfig/audioConfig/loudnessDb") as? Double)
@@ -62,7 +62,7 @@ enum StreamResolver {
     }
 
     /// the AAC audio format: itag 140 (128 kbit/s) when there, else the best m4a
-    static func pickAudio(_ root: Any) -> (url: URL, length: Int?)? {
+    static func pickAudio(_ root: Any, quality: AudioQuality = .best) -> (url: URL, length: Int?)? {
         guard let formats = JSONTree.pointer(root, "/streamingData/adaptiveFormats") as? [Any] else { return nil }
         var candidates: [(itag: Int, bitrate: Int, url: URL, length: Int?)] = []
         for case let f as [String: Any] in formats {
@@ -71,8 +71,9 @@ enum StreamResolver {
             let length = (f["contentLength"] as? String).flatMap(Int.init)
             candidates.append((f["itag"] as? Int ?? 0, f["bitrate"] as? Int ?? 0, url, length))
         }
-        if let aac = candidates.first(where: { $0.itag == 140 }) { return (aac.url, aac.length) }
-        return candidates.max(by: { $0.bitrate < $1.bitrate }).map { ($0.url, $0.length) }
+        let known = candidates.filter { $0.bitrate > 0 }.sorted { $0.bitrate < $1.bitrate }
+        let choice = quality == .best ? known.last : known.last(where: { $0.bitrate <= quality.rawValue * 1050 })
+        return (choice ?? known.first ?? candidates.first).map { ($0.url, $0.length) }
     }
 }
 

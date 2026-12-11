@@ -15,9 +15,11 @@ enum EmbeddedAudioResolver {
         let format: String?
         let hls: Bool
         let duration: Double?
+        let quality: AudioQuality
         let reuseDeadline: Date
 
-        init(url: URL, format: String?, hls: Bool, duration: Double? = nil) {
+        init(url: URL, format: String?, hls: Bool, duration: Double? = nil, quality: AudioQuality = .current) {
+            self.quality = quality
             self.url = url
             self.format = format
             self.hls = hls
@@ -40,12 +42,13 @@ enum EmbeddedAudioResolver {
     static func address(for track: Track, download: Bool) async throws -> AudioAddress {
         let provider = track.isSoundCloud ? "SoundCloud" : "YouTube"
         let address = track.videoId.map { "https://music.youtube.com/watch?v=\($0)" } ?? track.url
-        let response = try await request(download ? "download" : "resolve", address, provider: provider)
+        let quality = AudioQuality.current
+        let response = try await request(download ? "download" : "resolve", address, provider: provider, quality: quality)
         guard let url = response.url, url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else {
             throw HKError("\(provider) не отдал аудиопоток")
         }
         return AudioAddress(url: url, format: response.format, hls: response.protocolName?.hasPrefix("m3u8") == true,
-                            duration: response.duration)
+                            duration: response.duration, quality: quality)
     }
 
     private struct Response: Decodable {
@@ -79,9 +82,9 @@ enum EmbeddedAudioResolver {
         }
     }
 
-    private static func request(_ operation: String, _ value: String, provider: String) async throws -> Response {
+    private static func request(_ operation: String, _ value: String, provider: String, quality: AudioQuality = .best) async throws -> Response {
         try Task.checkCancellation()
-        let data = try JSONEncoder().encode(["operation": operation, "value": value])
+        let data = try JSONEncoder().encode(["operation": operation, "value": value, "quality": String(quality.rawValue)])
         let input = String(decoding: data, as: UTF8.self)
         let cancellation = RequestCancellation()
         let response: Response = try await withTaskCancellationHandler {

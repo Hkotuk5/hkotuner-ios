@@ -25,6 +25,9 @@ struct SettingsView: View {
     @State private var signingIn = false
     @State private var chooseDevice = false
     @State private var confirmSignOut = false
+    @AppStorage("audio.quality.mobile") private var mobileQuality = AudioQuality.economy.rawValue
+    @AppStorage("audio.quality.wifi") private var wifiQuality = AudioQuality.best.rawValue
+    @AppStorage("audio.offline.bitrate") private var offlineBitrate = -1
     @AppStorage("web.mode") private var webMode = "auto"
     @AppStorage("web.site") private var webSite = "music"
 
@@ -49,6 +52,12 @@ struct SettingsView: View {
             accountSection
 
             } else if category == "Звук и плеер" {
+            Section {
+                streamPicker("Мобильная сеть", $mobileQuality)
+                streamPicker("Wi-Fi", $wifiQuality)
+            } header: { Text("Качество звука") } footer: {
+                Text("Для новых потоков и загрузок. Если вариантов несколько, hkotuner выбирает ближайший доступный битрейт в пределах настройки. Веб-плеер YouTube управляет качеством сам.")
+            }
             webPlayerSection
 
             Section("Звук") {
@@ -98,6 +107,16 @@ struct SettingsView: View {
             }
 
             } else if category == "Загрузки" {
+            Section {
+                Picker("Сжатие", selection: $offlineBitrate) {
+                    Text("По качеству сети").tag(-1)
+                    Text("Без сжатия").tag(0)
+                    Text("AAC · 128 кбит/с").tag(128)
+                    Text("AAC · 64 кбит/с").tag(64)
+                }
+            } header: { Text("Скачанные песни") } footer: {
+                Text("Применяется к новым аудиофайлам, если копия получается меньше. Потоковые пакеты HLS сохраняются в качестве источника.")
+            }
             Section {
                 Toggle("Любимые — без интернета", isOn: Binding(
                     get: { library.offlineLikes },
@@ -196,6 +215,12 @@ struct SettingsView: View {
     }
 
     /// YouTube's own page, for songs YouTube will not hand to the app
+    private func streamPicker(_ title: String, _ selection: Binding<Int>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(AudioQuality.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+        }
+    }
+
     private var webPlayerSection: some View {
         Section {
             Picker("Когда играть через YouTube", selection: $webMode) {

@@ -72,7 +72,7 @@ def extract(address, *, flat=False):
             raise ResolverError("unavailable") from None
 
 
-def resolve(address, *, download=False):
+def resolve(address, *, download=False, quality=0):
     parts = https_url(address)
     if not parts or parts.hostname not in {
         "youtube.com", "www.youtube.com", "music.youtube.com", "youtu.be", "soundcloud.com",
@@ -83,7 +83,15 @@ def resolve(address, *, download=False):
     if download:
         # Prefer an AVFoundation-compatible file, then a downloadable HLS asset.
         formats.sort(key=lambda audio: (audio.get("protocol") or "").startswith("m3u8"))
-    for audio in formats:
+    def preference(audio):
+        rate = audio.get("abr") or audio.get("tbr")
+        if not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+            return (0, 0)
+        if not quality or rate <= quality * 1.05:
+            return (2, rate)
+        return (1, -rate)
+
+    for audio in sorted(formats, key=preference, reverse=True):
         protocol = audio.get("protocol") or ""
         if (audio.get("vcodec") == "none"
                 and audio.get("acodec", "none") != "none"
@@ -128,7 +136,8 @@ def request(raw):
     try:
         payload = json.loads(raw)
         if payload["operation"] in {"resolve", "download"}:
-            response = resolve(payload["value"], download=payload["operation"] == "download")
+            response = resolve(payload["value"], download=payload["operation"] == "download",
+                               quality=int(payload.get("quality", 0)))
         elif payload["operation"] == "search":
             response = {"tracks": search_soundcloud(payload["value"])}
         else:

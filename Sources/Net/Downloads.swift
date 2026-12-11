@@ -57,6 +57,7 @@ final class Downloads: ObservableObject {
     private struct FileJob: Codable {
         let track: Track
         let format: String
+        var bitrate: Int?
     }
     private var fileWaiters: [Int: CheckedContinuation<Void, Error>] = [:]
     private var fileFinishing = 0
@@ -147,7 +148,7 @@ final class Downloads: ObservableObject {
             try await saveFile(file, for: track, format: "m4a", move: false)
             return
         }
-        if let playing, playing.reuseDeadline > Date() {
+        if let playing, playing.quality == AudioQuality.current, playing.reuseDeadline > Date() {
             try await store(playing, for: track)
             return
         }
@@ -236,7 +237,7 @@ final class Downloads: ObservableObject {
                 handoff = UIApplication.shared.beginBackgroundTask(withName: "Hand off offline audio") { endHandoff() }
                 if try await saveInForeground(remote, track: track) { return }
             }
-            let job = FileJob(track: track, format: remote.format ?? "m4a")
+            let job = FileJob(track: track, format: remote.format ?? "m4a", bitrate: AudioQuality.offlineBitrate)
             let metadata = try JSONEncoder().encode(job)
             let task = fileSession.downloadTask(with: remote.url)
             task.priority = URLSessionTask.highPriority
@@ -275,14 +276,19 @@ final class Downloads: ObservableObject {
         return true
     }
 
-    private func saveFile(_ source: URL, for track: Track, format: String, move: Bool) async throws {
+    private func saveFile(_ source: URL, for track: Track, format: String, move: Bool, bitrate: Int = AudioQuality.offlineBitrate) async throws {
         guard LocalFiles.extensions.contains(format) else { throw HKError("Этот формат аудио не поддерживается") }
+        let compact = await Task.detached(priority: .utility) { try? OfflineCompression.compact(source, bitrate: bitrate * 1000) }.value
+        defer { if let compact { try? FileManager.default.removeItem(at: compact) } }
+        try Task.checkCancellation()
+        let format = compact == nil ? format : "m4a"
         let digest = SHA256.hash(data: Data(track.id.utf8)).map { String(format: "%02x", $0) }.joined()
         let entry = Entry(track: track, path: "\(digest).\(format)", hls: false)
         if FileManager.default.fileExists(atPath: entry.url.path) {
             try FileManager.default.removeItem(at: entry.url)
         }
-        if move { try FileManager.default.moveItem(at: source, to: entry.url) }
+        if let compact { try FileManager.default.moveItem(at: compact, to: entry.url) }
+        else if move { try FileManager.default.moveItem(at: source, to: entry.url) }
         else { try FileManager.default.copyItem(at: source, to: entry.url) }
         do {
             let asset = AVURLAsset(url: entry.url)
@@ -404,7 +410,7 @@ final class Downloads: ObservableObject {
                     }
                     let waiter = store.fileWaiters.removeValue(forKey: downloadTask.taskIdentifier)
                     do {
-                        try await store.saveFile(staging, for: job.track, format: job.format, move: true)
+                        try await store.saveFile(staging, for: job.track, format: job.format, move: true, bitrate: job.bitrate ?? AudioQuality.offlineBitrate)
                         waiter?.resume()
                     } catch { waiter?.resume(throwing: error) }
                 }

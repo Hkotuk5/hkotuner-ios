@@ -21,6 +21,8 @@ struct HkotunerApp: App {
         let username: String?
     }
 
+    init() { _ = AudioQuality.monitor }
+
     var body: some Scene {
         WindowGroup {
             RootView()

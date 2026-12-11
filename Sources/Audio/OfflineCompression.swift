@@ -1,0 +1,33 @@
+import AVFoundation
+
+enum OfflineCompression {
+    /// Returns a temporary AAC copy only when it saves space. The caller owns that copy.
+    static func compact(_ source: URL, bitrate: Int) throws -> URL? {
+        guard bitrate > 0 else { return nil }
+        let input = try AVAudioFile(forReading: source)
+        let format = input.processingFormat
+        let seconds = Double(input.length) / format.sampleRate
+        let original = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard seconds > 0, Double(original) > seconds * Double(bitrate) / 8 * 1.05,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16384) else { return nil }
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
+        var keep = false
+        defer { if !keep { try? FileManager.default.removeItem(at: destination) } }
+        do {
+            let output = try AVAudioFile(forWriting: destination, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate,
+                AVNumberOfChannelsKey: format.channelCount, AVEncoderBitRateKey: bitrate
+            ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+            while input.framePosition < input.length {
+                try Task.checkCancellation()
+                try input.read(into: buffer)
+                guard buffer.frameLength > 0 else { return nil }
+                try output.write(from: buffer)
+            }
+        }
+        let bytes = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard bytes > 0, bytes < original else { return nil }
+        keep = true
+        return destination
+    }
+}

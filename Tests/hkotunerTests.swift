@@ -94,6 +94,7 @@ final class ParsingTests: XCTestCase {
         let stream = try StreamResolver.parse(root, userAgent: "ua")
         XCTAssertEqual(stream.file?.absoluteString, "https://rr1.googlevideo.com/140")
         XCTAssertEqual(stream.contentLength, 3449447)
+        XCTAssertEqual(try StreamResolver.parse(root, userAgent: "ua", quality: .economy).file?.lastPathComponent, "139")
         XCTAssertNotNil(stream.hls)
     }
 

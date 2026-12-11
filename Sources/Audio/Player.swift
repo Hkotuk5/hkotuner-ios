@@ -541,6 +541,7 @@ final class Player: ObservableObject {
         init(_ audio: EmbeddedAudioResolver.AudioAddress) {
             self.audio = audio
             let item = AVPlayerItem(url: audio.url)
+            item.preferredPeakBitRate = Double(audio.quality.rawValue * 1000)
             item.preferredForwardBufferDuration = 3
             let player = AVPlayer(playerItem: item)
             self.player = player
@@ -728,6 +729,7 @@ final class Player: ObservableObject {
             item = readyItem
         } else {
             item = AVPlayerItem(url: source.url)
+            item.preferredPeakBitRate = Double(AudioQuality.current.rawValue * 1000)
             stream.replaceCurrentItem(with: item)
         }
         if case .stream(_, let duration) = source {
@@ -872,7 +874,7 @@ final class Player: ObservableObject {
         }
         try Task.checkCancellation()
         switch result {
-        case .success(let ready) where ready.audio.reuseDeadline > Date(): return ready
+        case .success(let ready) where ready.audio.quality == AudioQuality.current && ready.audio.reuseDeadline > Date(): return ready
         case .failure(let error) where providerLimited(error): throw error
         default: return nil
         }
