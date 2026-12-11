@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import CryptoKit
 import SwiftUI
 
@@ -38,6 +39,22 @@ final class Downloads: ObservableObject {
     private var pendingPackages: [Int: URL] = [:]
     private var waiters: [Int: CheckedContinuation<Void, Error>] = [:]
     private let delegate = AssetDelegate()
+    nonisolated static let filesID = "uk.hkot.hkotuner.offline-files"
+    private let fileDelegate = FileDelegate()
+    private lazy var fileSession: URLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: Self.filesID)
+        config.isDiscretionary = false
+        config.sessionSendsLaunchEvents = true
+        return URLSession(configuration: config, delegate: fileDelegate, delegateQueue: .main)
+    }()
+    private struct FileJob: Codable {
+        let track: Track
+        let format: String
+    }
+    private var fileWaiters: [Int: CheckedContinuation<Void, Error>] = [:]
+    private var fileFinishing = 0
+    private var fileEventsEnded = false
+    private var fileEventsCompletion: (() -> Void)?
 
     nonisolated private static let folder = AudioCache.offlineDir
     private let manifest = folder.appendingPathComponent("downloads.json")
@@ -53,9 +70,19 @@ final class Downloads: ObservableObject {
             entries = saved.filter { FileManager.default.fileExists(atPath: $0.url.path) }
         }
         delegate.store = self
+        fileDelegate.store = self
     }
 
     func restoreSession() {
+        fileSession.getAllTasks { tasks in
+            Task { @MainActor in
+                for task in tasks where task.state == .running || task.state == .suspended {
+                    if let job = Self.fileJob(task), self.source(for: job.track) == nil {
+                        self.running.insert(job.track.id)
+                    }
+                }
+            }
+        }
         session.getAllTasks { tasks in
             let ids = tasks.compactMap { Self.track(from: $0)?.id }
             Task { @MainActor in self.running.formUnion(ids) }
@@ -65,6 +92,23 @@ final class Downloads: ObservableObject {
     func onBackgroundEvents(_ completion: @escaping () -> Void) {
         delegate.backgroundCompletion = completion
         restoreSession()
+    }
+
+    func onFileEvents(_ completion: @escaping () -> Void) {
+        fileEventsCompletion = completion
+        _ = fileSession
+        finishFileEventsIfReady()
+    }
+
+    private func finishFileEventsIfReady() {
+        guard fileEventsEnded, fileFinishing == 0, let completion = fileEventsCompletion else { return }
+        fileEventsCompletion = nil
+        fileEventsEnded = false
+        completion()
+    }
+
+    nonisolated private static func fileJob(_ task: URLSessionTask) -> FileJob? {
+        task.taskDescription.flatMap { try? JSONDecoder().decode(FileJob.self, from: Data($0.utf8)) }
     }
 
     static func supports(_ track: Track) -> Bool { track.isYouTube || track.isSoundCloud || track.isAudioStream }
@@ -101,36 +145,28 @@ final class Downloads: ObservableObject {
             return
         }
 
+        if track.isYouTube, let youtubeBlock { throw youtubeBlock }
         let remote: EmbeddedAudioResolver.AudioAddress
-        if track.isYouTube, let id = track.videoId {
-            let cached = AudioCache.localFile(id)
-            if cached == nil, let youtubeBlock { throw youtubeBlock }
-            do {
-                do {
-                    if let file = cached {
-                        try await saveFile(file, for: track, format: "m4a", move: false)
-                        return
-                    }
-                    if case .file(let file) = try await AudioCache.shared.playable(videoId: id) {
-                        try await saveFile(file, for: track, format: "m4a", move: false)
-                        return
-                    }
-                } catch where !(error is CancellationError)
-                    && !(error is BotCheckError)
-                    && (error as? HTTPStatusError)?.code != 429 {
-                    // The native resolver can supply a different format.
-                }
-                if let youtubeBlock { throw youtubeBlock }
-                remote = try await EmbeddedAudioResolver.address(for: track, download: true)
-            } catch is BotCheckError {
-                throw YouTubeDownloadBlock.verificationRequired
-            } catch let error as HTTPStatusError where error.code == 429 {
-                throw YouTubeDownloadBlock.rateLimited
-            }
-        } else if let url = track.audioStreamURL {
+        if let url = track.audioStreamURL {
             remote = .init(url: url, format: url.pathExtension.lowercased(), hls: url.pathExtension.lowercased() == "m3u8")
         } else {
-            remote = try await EmbeddedAudioResolver.address(for: track, download: true)
+            // Resolve the URL while iOS grants execution time, then hand the transfer to its download service.
+            let resolve = Task { try await EmbeddedAudioResolver.address(for: track, download: true) }
+            var allowance = UIBackgroundTaskIdentifier.invalid
+            func endPreparation() {
+                if allowance != .invalid {
+                    UIApplication.shared.endBackgroundTask(allowance)
+                    allowance = .invalid
+                }
+            }
+            allowance = UIApplication.shared.beginBackgroundTask(withName: "Prepare offline audio") {
+                resolve.cancel()
+                endPreparation()
+            }
+            defer { endPreparation() }
+            do { remote = try await resolve.value }
+            catch is BotCheckError { throw YouTubeDownloadBlock.verificationRequired }
+            catch let error as HTTPStatusError where error.code == 429 { throw YouTubeDownloadBlock.rateLimited }
         }
         try await store(remote, for: track)
     }
@@ -182,11 +218,14 @@ final class Downloads: ObservableObject {
         if remote.hls {
             try await downloadHLS(remote.url, track: track)
         } else {
-            let (temp, response) = try await URLSession.shared.download(from: remote.url)
-            defer { try? FileManager.default.removeItem(at: temp) }
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  http.url?.scheme == "https" else { throw HKError("Не удалось скачать аудиофайл") }
-            try await saveFile(temp, for: track, format: remote.format ?? "m4a", move: true)
+            let job = FileJob(track: track, format: remote.format ?? "m4a")
+            let metadata = try JSONEncoder().encode(job)
+            let task = fileSession.downloadTask(with: remote.url)
+            task.taskDescription = String(decoding: metadata, as: UTF8.self)
+            try await withCheckedThrowingContinuation { continuation in
+                fileWaiters[task.taskIdentifier] = continuation
+                task.resume()
+            }
         }
     }
 
@@ -261,6 +300,56 @@ final class Downloads: ObservableObject {
         if case .failure = result, let package { try? FileManager.default.removeItem(at: package) }
         if let id = Self.track(from: task)?.id { running.remove(id) }
         waiter?.resume(with: result)
+    }
+
+    private final class FileDelegate: NSObject, URLSessionDownloadDelegate {
+        weak var store: Downloads?
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+            MainActor.assumeIsolated {
+                guard let store, let job = Downloads.fileJob(downloadTask) else { return }
+                let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                do {
+                    guard let http = downloadTask.response as? HTTPURLResponse, http.statusCode == 200,
+                          http.url?.scheme == "https" else { throw HKError("Источник не отдал полный аудиофайл") }
+                    try FileManager.default.moveItem(at: location, to: staging)
+                } catch {
+                    store.fileWaiters.removeValue(forKey: downloadTask.taskIdentifier)?.resume(throwing: error)
+                    store.running.remove(job.track.id)
+                    return
+                }
+                store.fileFinishing += 1
+                Task { @MainActor in
+                    defer {
+                        try? FileManager.default.removeItem(at: staging)
+                        store.running.remove(job.track.id)
+                        store.fileFinishing -= 1
+                        store.finishFileEventsIfReady()
+                    }
+                    let waiter = store.fileWaiters.removeValue(forKey: downloadTask.taskIdentifier)
+                    do {
+                        try await store.saveFile(staging, for: job.track, format: job.format, move: true)
+                        waiter?.resume()
+                    } catch { waiter?.resume(throwing: error) }
+                }
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let error else { return }
+            MainActor.assumeIsolated {
+                guard let store else { return }
+                if let job = Downloads.fileJob(task) { store.running.remove(job.track.id) }
+                store.fileWaiters.removeValue(forKey: task.taskIdentifier)?.resume(throwing: error)
+            }
+        }
+
+        func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+            MainActor.assumeIsolated {
+                store?.fileEventsEnded = true
+                store?.finishFileEventsIfReady()
+            }
+        }
     }
 
     private final class AssetDelegate: NSObject, AVAssetDownloadDelegate {
