@@ -82,19 +82,31 @@ enum ChunkedDownload {
     static let chunk = 1 << 20
     static let parallel = 4
 
-    static func fetch(_ url: URL, length: Int?, userAgent: String, to destination: URL) async throws {
+    static func fetch(_ url: URL, length: Int?, userAgent: String, to destination: URL, session: URLSession = HTTP.session,
+                      progress: (@Sendable (Int, Int) async -> Void)? = nil) async throws {
         var declared = length
         var firstPart: Data?
         if declared == nil {
-            let (data, http) = try await range(url, 0, chunk - 1, userAgent: userAgent)
-            firstPart = data
-            declared = contentRangeTotal(http) ?? (http.statusCode == 200 ? data.count : nil)
+            let (data, http) = try await range(url, 0, chunk - 1, userAgent: userAgent, session: session)
+            if http.statusCode == 200 {
+                guard !data.isEmpty, data.count < 200 << 20 else { throw HKError("Некорректный размер аудиофайла") }
+                try Task.checkCancellation()
+                try data.write(to: destination, options: .atomic)
+                return
+            }
+            declared = contentRangeTotal(http)
+            if let declared, declared > 0,
+               matches(http, count: data.count, start: 0, end: min(chunk, declared) - 1, total: declared) {
+                firstPart = data
+            } else { throw HKError("Источник вернул неверную часть аудиофайла") }
         }
         guard let total = declared, total > 0, total < 200 << 20 else { throw HKError("YouTube не сказал размер файла") }
 
         let ranges: [(Int, Int)] = stride(from: 0, to: total, by: chunk).map { ($0, min($0 + chunk, total) - 1) }
         var parts = [Data?](repeating: nil, count: ranges.count)
         if let firstPart, firstPart.count == ranges[0].1 + 1 { parts[0] = firstPart }
+        var received = parts[0]?.count ?? 0
+        await progress?(received, total)
 
         let todo = ranges.indices.filter { parts[$0] == nil }
         try await withThrowingTaskGroup(of: (Int, Data).self) { group in
@@ -102,20 +114,23 @@ enum ChunkedDownload {
             for n in 0..<first {
                 let i = todo[n]
                 let (a, b) = ranges[i]
-                group.addTask { (i, try await ChunkedDownload.part(url, a, b, userAgent: userAgent)) }
+                group.addTask { (i, try await ChunkedDownload.part(url, a, b, total: total, userAgent: userAgent, session: session)) }
             }
             var next = first
             while let (i, data) = try await group.next() {
                 parts[i] = data
+                received += data.count
+                await progress?(received, total)
                 if next < todo.count {
                     let j = todo[next]
                     next += 1
                     let (a, b) = ranges[j]
-                    group.addTask { (j, try await ChunkedDownload.part(url, a, b, userAgent: userAgent)) }
+                    group.addTask { (j, try await ChunkedDownload.part(url, a, b, total: total, userAgent: userAgent, session: session)) }
                 }
             }
         }
 
+        try Task.checkCancellation()
         let tmp = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
         FileManager.default.createFile(atPath: tmp.path, contents: nil)
@@ -133,13 +148,19 @@ enum ChunkedDownload {
     }
 
     /// one range, retried twice; it must come back whole
-    private static func part(_ url: URL, _ a: Int, _ b: Int, userAgent: String) async throws -> Data {
+    static func matches(_ http: HTTPURLResponse, count: Int, start: Int, end: Int, total: Int) -> Bool {
+        http.statusCode == 206 && count == end - start + 1 &&
+            http.value(forHTTPHeaderField: "Content-Range") == "bytes \(start)-\(end)/\(total)"
+    }
+
+    private static func part(_ url: URL, _ a: Int, _ b: Int, total: Int, userAgent: String, session: URLSession) async throws -> Data {
         var lastError: Error = HKError("не удалось скачать трек")
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(nanoseconds: UInt64(attempt) * 400_000_000) }
             do {
-                let (data, _) = try await range(url, a, b, userAgent: userAgent)
-                if data.count == b - a + 1 { return data }
+                let (data, response) = try await range(url, a, b, userAgent: userAgent, session: session)
+                if matches(response, count: data.count, start: a, end: b, total: total) { return data }
+                if a == 0, b == total - 1, response.statusCode == 200, data.count == total { return data }
                 lastError = HKError("YouTube прислал неполный кусок")
             } catch let error as HKError where error.message.contains("403") {
                 throw error
@@ -152,11 +173,11 @@ enum ChunkedDownload {
         throw lastError
     }
 
-    private static func range(_ url: URL, _ a: Int, _ b: Int, userAgent: String) async throws -> (Data, HTTPURLResponse) {
+    private static func range(_ url: URL, _ a: Int, _ b: Int, userAgent: String, session: URLSession) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
         request.setValue("bytes=\(a)-\(b)", forHTTPHeaderField: "Range")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await HTTP.session.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw HKError("нет ответа от YouTube") }
         if http.statusCode == 429 { throw HTTPStatusError(code: 429, what: "YouTube") }
         guard http.statusCode == 206 || http.statusCode == 200 else {

@@ -849,7 +849,7 @@ final class Player: ObservableObject {
             let audio: EmbeddedAudioResolver.AudioAddress
             if let ready { audio = ready.audio }
             else { audio = try await EmbeddedAudioResolver.address(for: track, download: false) }
-            if let id, !audio.hls, audio.format?.lowercased() == "m4a",
+            if ready == nil, let id, !audio.hls, audio.format?.lowercased() == "m4a",
                let file = try? await AudioCache.shared.cachePlayback(audio.url, videoId: id) {
                 return (.file(file), nil, nil)
             }

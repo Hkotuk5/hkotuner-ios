@@ -32,7 +32,13 @@ struct TrackRow: View {
                     .foregroundStyle(isCurrent ? Theme.accent : Theme.ink)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    if downloads.source(for: track) != nil {
+                    if downloads.running.contains(track.id) {
+                        if let percent = downloads.percentages[track.id] {
+                            Text("↓ \(percent)%").font(.caption.monospacedDigit()).foregroundStyle(Theme.accent)
+                        } else {
+                            Image(systemName: "arrow.down.circle").font(.caption2).foregroundStyle(Theme.accent)
+                        }
+                    } else if downloads.source(for: track) != nil {
                         Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundStyle(Theme.accent)
                     }
                     Text(subtitle).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1)

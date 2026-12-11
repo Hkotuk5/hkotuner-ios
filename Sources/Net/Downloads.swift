@@ -36,6 +36,13 @@ final class Downloads: ObservableObject {
 
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var running: Set<String> = []
+    @Published private(set) var percentages: [String: Int] = [:]
+
+    private func updateProgress(_ id: String, bytes: Int64, total: Int64) {
+        guard running.contains(id), total > 0 else { return }
+        let percent = min(99, Int(Double(bytes) / Double(total) * 100))
+        if percentages[id] != percent { percentages[id] = percent }
+    }
     private var pendingPackages: [Int: URL] = [:]
     private var waiters: [Int: CheckedContinuation<Void, Error>] = [:]
     private let delegate = AssetDelegate()
@@ -134,13 +141,13 @@ final class Downloads: ObservableObject {
 
     func keep(_ track: Track, youtubeBlock: YouTubeDownloadBlock? = nil, playing: EmbeddedAudioResolver.AudioAddress? = nil) async throws {
         guard Self.supports(track), source(for: track) == nil, running.insert(track.id).inserted else { return }
-        defer { running.remove(track.id) }
+        defer { running.remove(track.id); percentages[track.id] = nil }
 
         if let id = track.videoId, let file = try? await AudioCache.shared.pendingPlayback(id) {
             try await saveFile(file, for: track, format: "m4a", move: false)
             return
         }
-        if let playing {
+        if let playing, playing.reuseDeadline > Date() {
             try await store(playing, for: track)
             return
         }
@@ -218,15 +225,54 @@ final class Downloads: ObservableObject {
         if remote.hls {
             try await downloadHLS(remote.url, track: track)
         } else {
+            var handoff = UIBackgroundTaskIdentifier.invalid
+            func endHandoff() {
+                guard handoff != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(handoff)
+                handoff = .invalid
+            }
+            defer { endHandoff() }
+            if track.isYouTube, UIApplication.shared.applicationState == .active {
+                handoff = UIApplication.shared.beginBackgroundTask(withName: "Hand off offline audio") { endHandoff() }
+                if try await saveInForeground(remote, track: track) { return }
+            }
             let job = FileJob(track: track, format: remote.format ?? "m4a")
             let metadata = try JSONEncoder().encode(job)
             let task = fileSession.downloadTask(with: remote.url)
+            task.priority = URLSessionTask.highPriority
             task.taskDescription = String(decoding: metadata, as: UTF8.self)
             try await withCheckedThrowingContinuation { continuation in
                 fileWaiters[task.taskIdentifier] = continuation
                 task.resume()
+                endHandoff()
             }
         }
+    }
+
+    /// Fetch ranges immediately on screen. If the app leaves the foreground,
+    /// cancel those requests and submit the original URL to the persistent session.
+    private func saveInForeground(_ remote: EmbeddedAudioResolver.AudioAddress, track: Track) async throws -> Bool {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let transfer = Task {
+            try await ChunkedDownload.fetch(remote.url, length: nil, userAgent: HTTP.appAgent, to: temp) { bytes, total in
+                await self.updateProgress(track.id, bytes: Int64(bytes), total: Int64(total))
+            }
+        }
+        let observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                              object: nil, queue: .main) { _ in transfer.cancel() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        do {
+            try await withTaskCancellationHandler { try await transfer.value } onCancel: { transfer.cancel() }
+        } catch {
+            try Task.checkCancellation()
+            if let http = error as? HTTPStatusError, http.code == 429 { throw error }
+            if let err = error as? HKError, err.message.contains("403") { throw error }
+            percentages[track.id] = nil
+            return false
+        }
+        try await saveFile(temp, for: track, format: remote.format ?? "m4a", move: true)
+        return true
     }
 
     private func saveFile(_ source: URL, for track: Track, format: String, move: Bool) async throws {
@@ -304,6 +350,15 @@ final class Downloads: ObservableObject {
 
     private final class FileDelegate: NSObject, URLSessionDownloadDelegate {
         weak var store: Downloads?
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+            MainActor.assumeIsolated {
+                if let job = Downloads.fileJob(downloadTask) {
+                    store?.updateProgress(job.track.id, bytes: totalBytesWritten, total: totalBytesExpectedToWrite)
+                }
+            }
+        }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
             MainActor.assumeIsolated {

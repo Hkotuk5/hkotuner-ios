@@ -27,13 +27,9 @@ actor AudioCache {
         if let file = Self.localFile(videoId) { return file }
         if let transfer = transfers[videoId] { return try await transfer.value }
         let task = Task {
-            let (temporary, response) = try await URLSession.shared.download(from: url)
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                  http.url?.scheme == "https" else { throw HKError("Не удалось получить аудиофайл целиком") }
             let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
-            try FileManager.default.moveItem(at: temporary, to: staged)
             defer { try? FileManager.default.removeItem(at: staged) }
+            try await ChunkedDownload.fetch(url, length: nil, userAgent: HTTP.appAgent, to: staged)
             let asset = AVURLAsset(url: staged)
             guard !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else { throw HKError("В файле нет звука") }
             let destination = Self.cacheFile(videoId)
