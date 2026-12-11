@@ -3,10 +3,10 @@ import Foundation
 import Security
 
 struct OnlineAccount: Codable, Equatable {
-    private static let serverAddress = "https://146.103.57.133"
+    private static let serverAddress = "https://api.hkot.uk"
     let server: URL
     let username: String
-    private let token: String
+    let token: String
 
     var identity: String {
         let hash = SHA256.hash(data: Data("\(server.absoluteString)|\(username.lowercased())".utf8))
@@ -16,6 +16,7 @@ struct OnlineAccount: Codable, Equatable {
     private struct Credentials: Encodable {
         let username: String
         let password: String
+        let email: String?
     }
 
     private struct Login: Decodable {
@@ -89,10 +90,10 @@ struct OnlineAccount: Codable, Equatable {
         return url
     }
 
-    static func authenticate(username: String, password: String, registering: Bool) async throws -> Self {
+    static func authenticate(username: String, password: String, registering: Bool, email: String? = nil) async throws -> Self {
         let url = try endpoint(serverAddress)
-        let body = try JSONEncoder().encode(Credentials(username: username, password: password))
-        let data = try await send(registering ? "register" : "login", server: url, token: nil, body: body)
+        let body = try JSONEncoder().encode(Credentials(username: username, password: password, email: email))
+        let data = try await send(registering ? "register/email" : "login", server: url, token: nil, body: body)
         let reply = try JSONDecoder().decode(Login.self, from: data)
         guard reply.token.utf8.count == 43, !reply.username.isEmpty else { throw Failure.server }
         return Self(server: url, username: reply.username, token: reply.token)
@@ -105,7 +106,7 @@ struct OnlineAccount: Codable, Equatable {
 
     @MainActor
     func receiveUpdates(device: String, changed: () -> Void) async throws {
-        let endpoint = server.appendingPathComponent("v1").appendingPathComponent("sync").appendingPathComponent("events")
+        let endpoint = (server.absoluteString == "https://146.103.57.133" ? URL(string: Self.serverAddress)! : server).appendingPathComponent("v1").appendingPathComponent("sync").appendingPathComponent("events")
         guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { throw Failure.server }
         components.queryItems = [URLQueryItem(name: "device", value: device)]
         guard let url = components.url else { throw Failure.server }
@@ -137,7 +138,7 @@ struct OnlineAccount: Codable, Equatable {
     }
 
     private static func send(_ action: String, server: URL, token: String?, body: Data?) async throws -> Data {
-        var request = URLRequest(url: server.appendingPathComponent("v1").appendingPathComponent(action))
+        var request = URLRequest(url: (server.absoluteString == "https://146.103.57.133" ? URL(string: serverAddress)! : server).appendingPathComponent("v1").appendingPathComponent(action))
         request.httpMethod = "POST"
         if action == "playback" { request.timeoutInterval = 8 }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
@@ -149,21 +150,21 @@ struct OnlineAccount: Codable, Equatable {
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw Failure.server }
         switch status {
         case 200, 204: return data
-        case 201 where action == "register": return data
-        case 400 where action == "register":
+        case 201 where action == "register/email": return data
+        case 400 where action == "register/email":
             let code = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
             if code == "bad_username" { throw Failure.badUsername }
             if code == "weak_password" { throw Failure.weakPassword }
             throw HKError("Проверь логин и пароль")
         case 401: throw token == nil ? Failure.credentials : Failure.expired
-        case 404 where action == "register": throw HKError("Для регистрации обнови сервер hkotuner.")
+        case 404 where action == "register/email": throw HKError("Для регистрации обнови сервер hkotuner.")
         case 404 where action == "playback":
             if let error = try? JSONDecoder().decode([String: String].self, from: data),
                error["error"] == "device_unavailable" {
                 throw HKError("Компьютер уже не в сети.")
             }
             throw HKError("Для выбора ПК обнови сервер hkotuner.")
-        case 409: throw action == "register" ? Failure.usernameTaken : Failure.tooManyDevices
+        case 409: throw action == "register/email" ? Failure.usernameTaken : Failure.tooManyDevices
         case 413: throw Failure.tooLarge
         case 429: throw Failure.tooManyAttempts
         default: throw Failure.server

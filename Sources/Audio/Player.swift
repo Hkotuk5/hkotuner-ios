@@ -228,12 +228,13 @@ final class Player: ObservableObject {
         Task {
             do {
                 var seed = seeds.randomElement()
-                if seed == nil {
-                    seed = try await YTMusic.search("popular songs", limit: 10).randomElement()
+                let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
+                if !genre.isEmpty || seed == nil {
+                    seed = try await YTMusic.search(genre.isEmpty ? "popular songs" : genre, limit: 10).randomElement()
                 }
                 guard let id = seed?.videoId else { throw HKError("Не нашлось, с чего начать волну") }
                 let radio = try await YTMusic.radio(videoId: id)
-                let fresh = self.filterForRadio(radio, skipping: [])
+                let fresh = self.waveBatch(radio, skipping: [], limit: 25)
                 guard !fresh.isEmpty else { throw HKError("Волна пустая, попробуй ещё раз") }
                 if self.desktop != nil {
                     self.startOnDesktop(Array(fresh.shuffled().prefix(24)))
@@ -241,7 +242,7 @@ final class Player: ObservableObject {
                     return
                 }
                 self.isWave = true
-                self.queue = Array(fresh.shuffled().prefix(25))
+                self.queue = fresh
                 self.index = 0
                 self.load()
             } catch {
@@ -904,7 +905,8 @@ final class Player: ObservableObject {
         do {
             let radio = try await YTMusic.radio(videoId: seed)
             guard !Task.isCancelled, desktop == nil else { return }
-            let fresh = filterForRadio(radio, skipping: Set(queue.map(\.id)))
+            let skip = Set(queue.map(\.id))
+            let fresh = isWave ? waveBatch(radio, skipping: skip, limit: 20) : filterForRadio(radio, skipping: skip)
             queue.append(contentsOf: fresh.prefix(20))
             prefetchNext()
         } catch {
@@ -912,6 +914,23 @@ final class Player: ObservableObject {
             if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { return }
             message = "Не удалось подобрать похожие: \(error.localizedDescription)"
         }
+    }
+
+    private func waveBatch(_ radio: [Track], skipping: Set<String>, limit: Int) -> [Track] {
+        let known = (library.library.liked + library.library.history).filter { $0.isYouTube }
+        let knownIDs = Set(known.map(\.id))
+        let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
+        let candidates = filterForRadio(genre.isEmpty ? radio + known : radio, skipping: skipping)
+        let familiar = candidates.filter { knownIDs.contains($0.id) }.shuffled()
+        let discoveries = candidates.filter { !knownIDs.contains($0.id) }.shuffled()
+        let target: Int
+        switch UserDefaults.standard.string(forKey: "wave.mode") {
+        case "familiar": target = limit * 2 / 3
+        case "discover": target = limit / 6
+        default: target = limit * 5 / 12
+        }
+        let count = min(familiar.count, max(target, limit - discoveries.count))
+        return (Array(familiar.prefix(count)) + Array(discoveries.prefix(limit - count))).shuffled()
     }
 
     private func filterForRadio(_ tracks: [Track], skipping: Set<String>) -> [Track] {

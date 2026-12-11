@@ -2,6 +2,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    let category: String?
+
+    init(category: String? = nil) {
+        self.category = category
+    }
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var account: YTAccount
     @ObservedObject private var audio = AudioSettings.shared
@@ -27,6 +32,14 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            if category == nil {
+                NavigationLink { SettingsView(category: "Профиль и аккаунты") } label: { Label("Профиль и аккаунты", systemImage: "person.crop.circle") }
+                NavigationLink { SettingsView(category: "Звук и плеер") } label: { Label("Звук и плеер", systemImage: "slider.vertical.3") }
+                NavigationLink { WaveOptionsView() } label: { Label("Моя волна", systemImage: "waveform") }
+                NavigationLink { SettingsView(category: "Оформление") } label: { Label("Оформление", systemImage: "paintpalette") }
+                NavigationLink { SettingsView(category: "Загрузки и память") } label: { Label("Загрузки и память", systemImage: "arrow.down.circle") }
+                NavigationLink { SettingsView(category: "Данные и приложение") } label: { Label("Данные и приложение", systemImage: "externaldrive") }
+            } else if category == "Профиль и аккаунты" {
             Section("Профиль") {
                 ListenerProfileSettings()
                 NavigationLink { OnlineAccountView() } label: {
@@ -39,6 +52,7 @@ struct SettingsView: View {
 
             accountSection
 
+            } else if category == "Звук и плеер" {
             webPlayerSection
 
             Section("Звук") {
@@ -51,6 +65,7 @@ struct SettingsView: View {
                 Toggle("Одинаковая громкость песен", isOn: $audio.normalize)
             }
 
+            } else if category == "Оформление" {
             Section("Оформление") {
                 NavigationLink("Свой фон") { WallpaperSettingsView() }
                 NavigationLink("Мои темы") { SavedLooksView() }
@@ -86,6 +101,7 @@ struct SettingsView: View {
                 }
             }
 
+            } else if category == "Загрузки и память" {
             Section {
                 Toggle("Любимые — без интернета", isOn: Binding(
                     get: { library.offlineLikes },
@@ -113,6 +129,7 @@ struct SettingsView: View {
                 Text("Готовые песни появятся в разделе «Скачанные» в библиотеке. Доступность скачивания зависит от источника.")
             }
 
+            } else if category == "Данные и приложение" {
             Section {
                 Button("Перенести с компьютера…") { importing = true }
                 Button("Сохранить копию библиотеки") {
@@ -159,9 +176,10 @@ struct SettingsView: View {
             } footer: {
                 Text("hkotuner для iPhone. Песни ищутся в YouTube Music, звук берётся напрямую с YouTube, тексты — из LRCLIB. Новая версия ставится так же, как первая: скачай .ipa и установи через Sideloadly или SideStore поверх старой — библиотека останется.")
             }
+            }
         }
         .screenBackground()
-        .navigationTitle("Настройки")
+        .navigationTitle(category ?? "Настройки")
         .onAppear {
             measure()
             configChecked = ClientConfigStore.shared.lastChecked

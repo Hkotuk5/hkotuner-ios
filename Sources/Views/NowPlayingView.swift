@@ -325,12 +325,12 @@ struct NowPlayingView: View {
                 }
                 Button("Когда закончится песня") { player.sleepAtTrackEnd() }
             } label: {
-                barItem(active: player.sleepAt != nil || player.sleepAfterTrack) { sleepLabel }
+                barItem(active: player.sleepAt != nil || player.sleepAfterTrack) { VStack { sleepLabel; Text("Таймер").font(.caption2) } }
             }
             .accessibilityLabel("Таймер сна")
             .disabled(player.desktop != nil)
             Button { showEqualizer = true } label: {
-                barItem(active: audio.eqOn) { Image(systemName: "slider.vertical.3") }
+                barItem(active: audio.eqOn) { VStack { Image(systemName: "slider.vertical.3"); Text("Эквалайзер").font(.caption2) } }
             }
             .accessibilityLabel("Эквалайзер")
             paneButton(.queue, "list.bullet", "Очередь")
@@ -367,7 +367,7 @@ struct NowPlayingView: View {
                 pane = pane == which ? .cover : which
             }
         } label: {
-            barItem(active: pane == which) { Image(systemName: icon) }
+            barItem(active: pane == which) { VStack { Image(systemName: icon); Text(label).font(.caption2) } }
         }
         .accessibilityLabel(label)
     }

@@ -10,6 +10,8 @@ struct RootView: View {
     @State private var pendingPairing: (key: String, address: String?)?
     @State private var confirmPairing = false
     @State private var tab = 0
+    @State private var promptForEmail = false
+    @State private var editingAccount = false
 
     var body: some View {
         Group {
@@ -29,7 +31,7 @@ struct RootView: View {
         TabView(selection: $tab) {
             screen(HomeView(), "Главная", "house.fill", 0)
             screen(SearchView(), "Поиск", "magnifyingglass", 1)
-            screen(LibraryView(), "Библиотека", "square.stack.fill", 2)
+            screen(LibraryView(), "Медиатека", "square.stack.fill", 2)
         }
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView()
@@ -38,6 +40,27 @@ struct RootView: View {
             IncomingPlaylistView(shared: shared)
         }
         .overlay(alignment: .top) { Toast() }
+        .task(id: sync.onlineUsername) {
+            let account = TunerAccount.shared
+            account.reloadSession()
+            guard account.session != nil else { return }
+            try? await account.refresh()
+            if let mail = account.mail, mail.verified == nil { promptForEmail = true }
+        }
+        .alert("Почта для восстановления", isPresented: $promptForEmail) {
+            Button("Настроить") { editingAccount = true }
+            Button("Позже", role: .cancel) {}
+        } message: {
+            Text("Привяжи и подтверди почту, чтобы получить код, если забудешь пароль.")
+        }
+        .sheet(isPresented: $editingAccount) {
+            NavigationStack {
+                TunerAccountView().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { editingAccount = false } }
+                }
+            }
+        }
+
         .confirmationDialog("Подключить этот компьютер?", isPresented: $confirmPairing, titleVisibility: .visible) {
             Button("Подключить") {
                 guard let pairing = pendingPairing else { return }

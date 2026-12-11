@@ -94,8 +94,8 @@ final class DeviceSync: ObservableObject {
         remoteListening = journal.server == label ? journal.remoteListening : ListeningSummary()
     }
 
-    func authenticateOnline(username: String, password: String, registering: Bool) async throws {
-        let account = try await OnlineAccount.authenticate(username: username, password: password, registering: registering)
+    func authenticateOnline(username: String, password: String, registering: Bool, email: String? = nil) async throws {
+        let account = try await OnlineAccount.authenticate(username: username, password: password, registering: registering, email: email)
         try Task.checkCancellation()
         try account.save()
         setOnline(account)

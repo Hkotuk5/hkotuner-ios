@@ -29,34 +29,9 @@ struct OnlineAccountView: View {
                     Button("Выйти", role: .destructive) { signOut() }
                         .disabled(working)
                 }
+                NavigationLink("Почта для восстановления") { TunerAccountView() }
             } else {
-                Section {
-                    TextField("Логин", text: $username)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Пароль", text: $password)
-                        .textContentType(registering ? .newPassword : .password)
-                        .onSubmit { submit() }
-                    if registering {
-                        SecureField("Повтори пароль", text: $confirmation)
-                            .textContentType(.newPassword)
-                            .onSubmit { submit() }
-                            .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 6)))
-                    }
-                    Button(action: submit) {
-                        HStack(spacing: 10) {
-                            if working { ProgressView().controlSize(.small) }
-                            Text(working ? "Подожди…" : (registering ? "Создать аккаунт" : "Войти"))
-                        }
-                    }
-                    .disabled(!canSubmit)
-                    Button(registering ? "Уже есть аккаунт" : "Создать аккаунт") { switchForm() }
-                        .disabled(working)
-                } footer: {
-                    Text(registering ? "Пароль от 12 символов. Аккаунт синхронизирует медиатеку через интернет."
-                        : "При входе локальная медиатека, профиль и итоги объединятся с данными аккаунта.")
-                }
+                NavigationLink("Войти или зарегистрироваться") { TunerAccountView() }
                 Section {
                     Button("Продолжить без входа") {
                         sync.continueAsGuest()

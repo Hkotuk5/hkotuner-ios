@@ -39,6 +39,7 @@ struct HomeView: View {
         case .wave:
             WaveCard().padding(.horizontal, 16)
         case .smart:
+            MixShelf()
             SmartRow()
         case .releases:
             if !releases.items.isEmpty {
@@ -84,10 +85,10 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(greeting)
+                Text("hkotuner")
                     .font(.largeTitle.weight(.bold))
                     .foregroundStyle(Theme.ink)
-                Text(subtitle)
+                Text("Для тебя")
                     .font(.subheadline)
                     .foregroundStyle(Theme.muted)
             }
@@ -127,97 +128,6 @@ struct HomeView: View {
         let today = StatsStore.shared.seconds(lastDays: 1)
         if today >= 60 { return "Сегодня уже \(listenedText(today)) музыки" }
         return account.isSignedIn ? "Подборки из твоего YouTube Music" : "Что включим?"
-    }
-}
-
-/// «Моя волна»: one big button that never runs out of songs
-struct WaveCard: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject private var player: Player
-    @EnvironmentObject private var library: LibraryStore
-
-    private var playing: Bool { player.isWave && player.isPlaying }
-    private var loading: Bool { player.isWave && player.isLoading }
-
-    var body: some View {
-        Button {
-            if player.isWave && player.current != nil { player.toggle() }
-            else { player.startWave() }
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Моя волна")
-                        .font(.title2.weight(.bold))
-                    if player.isWave, let current = player.current {
-                        Text("\(current.artist) — \(current.title)")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.74))
-                            .lineLimit(1)
-                    }
-                    HStack(spacing: 8) {
-                        ZStack {
-                            Circle().fill(.white)
-                            PlaybackGlyph(playing: playing, loading: loading)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.black)
-                                .tint(.black)
-                        }
-                        .frame(width: 52, height: 52)
-                        Circle().fill(Color(red: 0.65, green: 0.48, blue: 1))
-                            .frame(width: 5, height: 5)
-                            .background {
-                                Circle()
-                                    .strokeBorder(.white.opacity(playing ? 0.55 : 0), lineWidth: 1)
-                                    .frame(width: 12, height: 12)
-                                    .scaleEffect(playing && !reduceMotion ? 1 : 0.5)
-                            }
-                        Text(loading ? "Подбираю…" : playing ? "Волна играет" : "Слушать")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.74))
-                            .contentTransition(.opacity)
-                    }
-                    .padding(.top, 7)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: playing)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: loading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-                covers
-            }
-            .foregroundStyle(.white)
-            .padding(18)
-            .frame(minHeight: 164)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-                shape.fill(.ultraThinMaterial)
-                    .environment(\.colorScheme, .dark)
-                    .overlay {
-                        shape.fill(LinearGradient(colors: [.black.opacity(0.33), Color(red: 0.25, green: 0.13, blue: 0.23).opacity(0.33)],
-                                                  startPoint: .leading, endPoint: .trailing))
-                    }
-                    .overlay { shape.strokeBorder(.white.opacity(0.12)) }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(loading)
-        .accessibilityHint(playing ? "Поставить волну на паузу" : "Включить волну")
-    }
-
-    private var covers: some View {
-        let tracks = (player.isWave ? Array(player.queue.dropFirst(max(0, player.index)).prefix(4)) : [])
-            + Array(library.library.liked.prefix(8)) + Array(library.library.history.prefix(8))
-        var seen = Set<URL>()
-        let images = Array(tracks.compactMap(\.thumbnailURL).filter { seen.insert($0).inserted }.prefix(4))
-        return ZStack(alignment: .leading) {
-            ForEach(0..<4, id: \.self) { index in
-                Artwork(url: images.indices.contains(index) ? images[index] : nil, size: 64, radius: 6)
-                    .rotationEffect(.degrees(Double(index - 2) * 4))
-                    .offset(x: CGFloat(index) * 13)
-                    .shadow(color: .black.opacity(0.36), radius: 4, y: 3)
-            }
-        }
-        .frame(width: 108, height: 80, alignment: .leading)
-        .accessibilityHidden(true)
     }
 }
 
