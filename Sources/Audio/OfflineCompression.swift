@@ -4,8 +4,9 @@ enum OfflineCompression {
     /// Publish the new filename before retiring the original so an interrupted update stays playable.
     static func install(_ copy: URL, replacing original: URL, updateIndex: (URL) throws -> Void) throws -> Int64 {
         let fm = FileManager.default
-        let before = try original.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        let after = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let before = try fm.attributesOfItem(atPath: original.path)[.size] as? NSNumber
+        let after = try fm.attributesOfItem(atPath: copy.path)[.size] as? NSNumber
+        guard let before = before?.int64Value, let after = after?.int64Value else { throw CocoaError(.fileReadUnknown) }
         guard after > 0, after < before else { return 0 }
         if original.pathExtension.lowercased() == "m4a" {
             _ = try fm.replaceItemAt(original, withItemAt: copy)
@@ -16,7 +17,7 @@ enum OfflineCompression {
             catch { try? fm.removeItem(at: target); throw error }
             try fm.removeItem(at: original)
         }
-        return Int64(before - after)
+        return before - after
     }
 
     /// Returns a temporary AAC copy only when it saves space. The caller owns that copy.
