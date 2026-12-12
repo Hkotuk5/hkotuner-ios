@@ -14,6 +14,16 @@ struct MixShelf: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Image("mix\(i % 3)").resizable().aspectRatio(1, contentMode: .fit)
+                                    .overlay(alignment: .bottomTrailing) {
+                                        // The original artwork has 01–03 printed in this corner.
+                                        Text(String(format: "%02d", i + 1))
+                                            .font(.system(size: 21, weight: .medium).monospacedDigit())
+                                            .foregroundStyle(.white)
+                                            .frame(width: 34, height: 25)
+                                            .background(Color(red: 0.08, green: 0.075, blue: 0.095),
+                                                        in: RoundedRectangle(cornerRadius: 6))
+                                            .padding(3)
+                                    }
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
                                 Text(titles[i]).font(.subheadline.weight(.semibold)).lineLimit(1)
                             }
