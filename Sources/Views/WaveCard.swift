@@ -47,7 +47,6 @@ struct WaveCard: View {
             WaveBackdrop(playing: player.isWave && player.isPlaying)
             VStack {
                 HStack {
-                    Label("hkotuner radio", systemImage: "waveform").font(.caption.bold())
                     Spacer()
                     NavigationLink { WaveOptionsView() } label: {
                         Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).background(.black.opacity(0.68), in: Circle())
