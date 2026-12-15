@@ -44,26 +44,47 @@ struct WaveCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            WaveBackdrop(playing: player.isPlaying)
-            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-            HStack(alignment: .bottom) {
-                Button { player.startWave() } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Моя волна").font(.largeTitle.bold())
-                        Label(player.isWave && player.isLoading ? "Подбираю…" : "Слушать", systemImage: "play.fill")
-                            .font(.subheadline.bold())
+            WaveBackdrop(playing: player.isWave && player.isPlaying)
+            VStack {
+                HStack {
+                    Label("hkotuner radio", systemImage: "waveform").font(.caption.bold())
+                    Spacer()
+                    NavigationLink { WaveOptionsView() } label: {
+                        Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).background(.black.opacity(0.68), in: Circle())
                     }
+                    .accessibilityLabel("Настроить мою волну")
                 }
                 Spacer()
-                NavigationLink { WaveOptionsView() } label: {
-                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).background(.black.opacity(0.68), in: Circle())
-                }
-                .accessibilityLabel("Настроить мою волну")
             }
+            .padding(16).foregroundStyle(.white).buttonStyle(.plain)
+            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
+            Button {
+                if player.isWave && player.current != nil { player.toggle() }
+                else { player.startWave() }
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Моя волна").font(.system(.largeTitle, design: .rounded).bold()).lineLimit(1).minimumScaleFactor(0.65)
+                        Text(waveCaption).font(.subheadline.weight(.medium)).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    PlaybackGlyph(playing: player.isWave && player.isPlaying, loading: player.isWave && player.isLoading)
+                        .font(.title2.bold()).foregroundStyle(.black).tint(.black)
+                        .frame(width: 58, height: 58).background(Theme.accent, in: Circle())
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint(player.isWave && player.isPlaying ? "Приостановить" : "Слушать")
             .padding(18).foregroundStyle(.white).buttonStyle(.plain)
         }
-        .frame(height: 190)
-        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .frame(height: 208)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+
+    private var waveCaption: String {
+        if player.isWave && player.isLoading { return "Подбираю песни…" }
+        if player.isWave, let current = player.current { return current.title }
+        return "Персональное радио"
     }
 }
 

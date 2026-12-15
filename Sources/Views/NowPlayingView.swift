@@ -144,7 +144,8 @@ struct NowPlayingView: View {
             .accessibilityLabel("Свернуть")
             Spacer()
             VStack(spacing: 2) {
-                Text(player.isWave ? "Моя волна" : "Сейчас играет")
+                Label(player.isWave ? "Моя волна" : "Сейчас играет", systemImage: "waveform")
+                    .lineLimit(1).minimumScaleFactor(0.7)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.ink)
                 if !player.isWave && player.desktop == nil && player.queue.count > 1 {
@@ -177,7 +178,11 @@ struct NowPlayingView: View {
         GeometryReader { geo in
             let side = max(0, min(geo.size.width, geo.size.height))
             ZStack {
-                Artwork(url: track.thumbnailURL, size: side, radius: 22)
+                Artwork(url: track.thumbnailURL, size: side, radius: min(side * 0.13, 42))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: min(side * 0.13, 42), style: .continuous)
+                            .strokeBorder(.white.opacity(0.18), lineWidth: 1)
+                    }
                     .id(track.id)
                     .transition(.opacity)
             }
@@ -277,13 +282,13 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(Theme.accent)
+                    RoundedRectangle(cornerRadius: player.isPlaying ? 24 : 32, style: .continuous).fill(Theme.accent.gradient)
                     PlaybackGlyph(playing: player.isPlaying, loading: player.isLoading)
                         .font(.system(size: 30, weight: .bold))
                         .foregroundStyle(.black)
                         .tint(.black)
                 }
-                .frame(width: 74, height: 74)
+                .frame(width: 76, height: 64)
                 .shadow(color: Theme.accent.opacity(0.35), radius: 16, y: 6)
             }
             .accessibilityLabel(player.isPlaying ? "Пауза" : "Играть")
@@ -341,14 +346,16 @@ struct NowPlayingView: View {
         .font(.system(size: 18, weight: .medium))
         .foregroundStyle(Theme.ink)
         .buttonStyle(.plain)
-        .padding(.vertical, 4)
-        .glassCard(radius: 26)
+        .padding(4)
+        .background(Theme.surface.opacity(0.82), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private func barItem<Content: View>(active: Bool, @ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .foregroundStyle(active ? Theme.accent : Theme.ink)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(active ? Color.black : Theme.ink)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(active ? Theme.accent : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
     }
 

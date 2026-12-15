@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
+    @EnvironmentObject private var player: Player
     @ObservedObject private var downloads = Downloads.shared
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var account: YTAccount
@@ -21,8 +22,8 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        tile("Любимые", "heart.fill", songsText(library.library.liked.count)) { LikedView() }
+                    favorites.padding(.horizontal, 16)
+                    LazyVGrid(columns: columns, spacing: 10) {
                         tile("История", "clock.fill", songsText(library.library.history.count)) { HistoryView() }
                         tile("Исполнители", "music.mic", "\(library.library.artists.count)") { ArtistsView() }
                         tile("Мои файлы", "folder.fill", songsText(library.library.local.count)) { LocalFilesView() }
@@ -78,7 +79,7 @@ struct LibraryView: View {
                 .padding(.vertical, 12)
             }
             .background(ScreenBackground())
-            .navigationTitle("Библиотека")
+            .navigationTitle("Медиатека")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
@@ -137,12 +138,41 @@ struct LibraryView: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
     }
 
+    private var favorites: some View {
+        let songs = library.library.liked
+        return HStack(spacing: 12) {
+            NavigationLink { LikedView() } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Image(systemName: "heart.fill").font(.title2)
+                    Text("Любимые").font(.title2.bold())
+                    Text(songsText(songs.count)).font(.subheadline.weight(.medium))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            if !songs.isEmpty {
+                Button { player.shuffle(songs) } label: {
+                    Image(systemName: "shuffle").font(.title3.bold()).foregroundStyle(.white)
+                        .frame(width: 50, height: 50).background(.black.opacity(0.85), in: Circle())
+                }.accessibilityLabel("Перемешать любимые")
+            }
+        }
+        .buttonStyle(.plain).foregroundStyle(.black).padding(20)
+        .background(Theme.accent.gradient)
+        .overlay(alignment: .trailing) {
+            Image(systemName: "heart.fill").resizable().scaledToFit().frame(width: 144)
+                .rotationEffect(.degrees(-18)).offset(x: -54, y: 30)
+                .foregroundStyle(.white.opacity(0.16)).allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
     private func tile<D: View>(_ title: String, _ icon: String, _ detail: String, @ViewBuilder destination: @escaping () -> D) -> some View {
         NavigationLink(destination: destination) {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: icon).font(.title3).foregroundStyle(Theme.accent)
+            HStack(spacing: 9) {
+                Image(systemName: icon).font(.body).foregroundStyle(Theme.accent).frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline).foregroundStyle(Theme.ink)
+                    Text(title).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Theme.ink)
                     Text(detail).font(.caption).foregroundStyle(Theme.muted)
                 }
             }

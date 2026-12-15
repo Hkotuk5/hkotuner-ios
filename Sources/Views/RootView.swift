@@ -146,7 +146,7 @@ struct MiniPlayer: View {
     var body: some View {
         if let track = player.current {
             HStack(spacing: 12) {
-                Artwork(url: track.thumbnailURL, size: 44, radius: 10)
+                Artwork(url: track.thumbnailURL, size: 46, radius: 14)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                     Text(track.artist).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
@@ -173,9 +173,9 @@ struct MiniPlayer: View {
                 }
                 Button { player.toggle() } label: {
                     PlaybackGlyph(playing: player.isPlaying, loading: player.isLoading)
-                        .font(.title3)
-                        .foregroundStyle(Theme.ink)
-                        .frame(width: 40, height: 44)
+                        .font(.headline)
+                        .foregroundStyle(.black).tint(.black)
+                        .frame(width: 40, height: 40).background(Theme.accent, in: Circle())
                 }
                 .accessibilityLabel(player.isPlaying ? "Пауза" : "Играть")
                 if showNext {
@@ -198,7 +198,10 @@ struct MiniPlayer: View {
                 .frame(height: 2)
                 .padding(.horizontal, 18)
             }
-            .glassCard(radius: 20)
+            .background(LinearGradient(colors: [Theme.accent.opacity(0.20), .clear], startPoint: .leading, endPoint: .trailing))
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.ink.opacity(0.10)))
             .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
