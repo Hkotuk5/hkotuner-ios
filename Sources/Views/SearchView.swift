@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     private enum Provider: String, CaseIterable, Identifiable {
-        case youtube = "YouTube Music", soundCloud = "SoundCloud"
+        case youtube = "YouTube Music", soundCloud = "SoundCloud", saved = "Медиатека"
         var id: String { rawValue }
     }
 
@@ -17,7 +17,7 @@ struct SearchView: View {
     @State private var query = ""
     @State private var provider = Provider.youtube
     @State private var scope = Scope.songs
-    @State private var filtersOpen = false
+    @ObservedObject private var downloads = Downloads.shared
     @State private var songs: [Track] = []
     @State private var cards: [MusicCard] = []
     @State private var searching = false
@@ -37,7 +37,9 @@ struct SearchView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
-                if let stream = Track.audioStream(from: query) {
+                if provider == .saved {
+                    savedResults
+                } else if let stream = Track.audioStream(from: query) {
                     Section {
                         Button { player.playSingle(stream) } label: {
                             Label("Воспроизвести аудиопоток", systemImage: "play.circle")
@@ -69,7 +71,15 @@ struct SearchView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Песня, исполнитель или ссылка")
             .onSubmit(of: .search) { run() }
             .onChange(of: scope) { _ in if !searched.isEmpty { run() } }
-            .onChange(of: provider) { _ in if !searched.isEmpty { run() } }
+            .onChange(of: provider) { value in
+                searchTask?.cancel()
+                searching = false
+                error = nil
+                songs = []
+                cards = []
+                searched = ""
+                if value != .saved && Track.audioStream(from: query) == nil && LinkImport.kind(of: query) == nil { run() }
+            }
             .onChange(of: query) { text in
                 if text.isEmpty {
                     searchTask?.cancel()
@@ -119,40 +129,49 @@ struct SearchView: View {
     }
 
     private var filters: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { filtersOpen.toggle() }
-            } label: {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    Image(systemName: "line.3.horizontal.decrease")
-                    Text("Фильтры").fontWeight(.semibold)
-                    Text(provider == .youtube ? scope.rawValue : provider.rawValue)
-                        .foregroundStyle(Theme.muted).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-                        .rotationEffect(.degrees(filtersOpen ? 180 : 0))
-                }
-                .frame(minHeight: 36)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityValue(filtersOpen ? "Раскрыто" : "Свёрнуто")
-            if filtersOpen {
-                VStack(alignment: .leading, spacing: 4) {
-                    Picker("Источник", selection: $provider) {
-                        ForEach(Provider.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    if provider == .youtube {
-                        Picker("Что искать", selection: $scope) {
-                            ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(Provider.allCases) { choice in
+                        Button { provider = choice } label: {
+                            Text(choice.rawValue).font(.subheadline.weight(.semibold))
+                                .foregroundStyle(provider == choice ? Color.black : Theme.ink)
+                                .padding(.horizontal, 14).frame(minHeight: 44)
+                                .background(provider == choice ? Theme.accent : Theme.surface, in: Capsule())
                         }
-                        .pickerStyle(.menu)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(provider == choice ? .isSelected : [])
                     }
                 }
-                .padding(.vertical, 4)
-                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if provider == .youtube {
+                Picker("Что искать", selection: $scope) {
+                    ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.menu)
             }
         }
-        .clipped()
+    }
+
+    @ViewBuilder private var savedResults: some View {
+        let saved = library.library
+        let hits = ListeningTools.matches(query, in: saved, downloads: downloads.tracks(in: saved))
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            EmptyNote(icon: "music.note.list", title: "Поиск без сети",
+                      text: "Ищи по песне, исполнителю, альбому или композитору.")
+                .listRowBackground(Color.clear)
+        } else if hits.isEmpty {
+            EmptyNote(icon: "magnifyingglass", title: "В медиатеке ничего не нашлось")
+                .listRowBackground(Color.clear)
+        } else {
+            Section(songsText(hits.count)) {
+                ForEach(hits) { track in
+                    TrackRow(track: track)
+                        .onTapGesture { player.play(hits, at: hits.firstIndex(of: track) ?? 0) }
+                        .trackMenu(track)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var results: some View {
@@ -210,6 +229,7 @@ struct SearchView: View {
     }
 
     private func run() {
+        guard provider != .saved else { return }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         if let stream = Track.audioStream(from: q) {

@@ -14,6 +14,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     header
+                    shortcuts
                     ForEach(HomeSection.order(homeOrder)) { section in
                         content(for: section)
                     }
@@ -85,10 +86,11 @@ struct HomeView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("hkotuner")
-                    .font(.largeTitle.weight(.bold))
+                Text("hkotuner").font(.caption.bold()).tracking(1).foregroundStyle(Theme.accent)
+                Text(greeting)
+                    .font(.title2.bold()).lineLimit(2)
                     .foregroundStyle(Theme.ink)
-                Text("Для тебя")
+                Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(Theme.muted)
             }
@@ -100,6 +102,28 @@ struct HomeView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
+    }
+
+    private var shortcuts: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                NavigationLink { LikedView() } label: { shortcut("Любимые", "heart.fill") }
+                NavigationLink { DownloadedView() } label: { shortcut("Скачанные", "arrow.down.circle.fill") }
+                NavigationLink { HistoryView() } label: { shortcut("История", "clock.fill") }
+            }
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func shortcut(_ label: String, _ symbol: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: symbol).foregroundStyle(Theme.accent)
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .glassCard(radius: 16)
     }
 
     private var name: String {

@@ -582,18 +582,35 @@ struct LyricsPane: View {
 /// what plays next: drag to reorder, swipe to remove
 struct QueuePane: View {
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: LibraryStore
+    @State private var naming = false
+    @State private var name = ""
+    @State private var snapshot: [Track] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(player.isWave ? "Моя волна" : "Дальше").font(.headline).foregroundStyle(Theme.ink)
                 Spacer()
+                Button {
+                    snapshot = ListeningTools.unique([player.current].compactMap { $0 } + player.upcoming)
+                    name = ""
+                    naming = true
+                } label: {
+                    Image(systemName: "text.badge.plus").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Сохранить очередь в плейлист")
                 if !player.upcoming.isEmpty {
                     Button("Очистить") { player.clearUpcoming() }.font(.subheadline)
                 }
             }
+            if !player.upcoming.isEmpty {
+                Text([songsText(player.upcoming.count), ListeningTools.duration(player.upcoming)]
+                    .compactMap { $0 }.joined(separator: "  ·  "))
+                    .font(.caption.monospacedDigit()).foregroundStyle(Theme.muted)
+            }
             List {
-                ForEach(Array(player.upcoming.enumerated()), id: \.element.id) { offset, track in
+                ForEach(Array(player.upcoming.enumerated()), id: \.offset) { offset, track in
                     TrackRow(track: track)
                         .listRowBackground(Color.clear)
                         .onTapGesture { player.jump(to: player.index + 1 + offset) }
@@ -609,6 +626,18 @@ struct QueuePane: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.editMode, .constant(.active))
+        }
+        .alert("Новый плейлист", isPresented: $naming) {
+            TextField("Название", text: $name)
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить") {
+                let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                _ = library.createPlaylist(title, tracks: snapshot)
+                player.message = "Плейлист «\(title)» сохранён"
+            }
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || snapshot.isEmpty)
+        } message: {
+            Text("Текущая песня и очередь без повторов · \(songsText(snapshot.count))")
         }
     }
 }

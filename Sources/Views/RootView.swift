@@ -202,6 +202,11 @@ struct MiniPlayer: View {
             .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                let delta = value.translation
+                guard abs(delta.width) > 54, abs(delta.width) > abs(delta.height) * 2 else { return }
+                if delta.width < 0 { player.next() } else { player.previous() }
+            })
         } else if let desktop = player.desktop {
             Button(action: open) {
                 Label(desktop.name, systemImage: "desktopcomputer")
