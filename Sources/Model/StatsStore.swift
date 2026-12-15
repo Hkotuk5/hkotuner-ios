@@ -82,6 +82,13 @@ final class StatsStore: ObservableObject {
 
     // MARK: counting
 
+    var mixStats: [String: DailyMix.Stat] {
+        data.tracks.mapValues { stat in
+            let last = stat.last > 0 ? Int64(stat.last * 1000) : nil
+            return DailyMix.Stat(plays: max(0, stat.plays), lastMS: last)
+        }
+    }
+
     var localListening: ListeningSummary { ListeningSummary(years: data.years ?? [:]) }
 
     func listen(_ track: Track, seconds: Double) {

@@ -1,39 +1,62 @@
 import SwiftUI
+import Combine
 
 struct MixShelf: View {
     @EnvironmentObject private var library: LibraryStore
-    @State private var previews: [Int: [Track]] = [:]
-    private let titles = ["Исполнитель", "Жанровый", "Для тебя", "Спокойный", "Для движения", "Ночной"]
-    private let hints = ["Похожие артисты", "По жанру", "Твои вкусы", "Для отдыха", "Энергичный", "После заката"]
+    @ObservedObject private var sync = DeviceSync.shared
+    @Environment(\.scenePhase) private var phase
+    @State private var cards: [DailyMix] = []
+    @State private var cachedDay: Int?
+
+    // Keep an open mix stable when playback updates listening history.
+    private func refresh(_ data: Library, _ remote: ListeningSummary) {
+        let today = DailyMix.day(Date())
+        cachedDay = today
+        cards = DailyMix.make(library: data, local: StatsStore.shared.mixStats, remote: remote, day: today)
+    }
 
     var body: some View {
-        let hidden = Set(library.library.disliked.map(\.id))
-        let seeds = (library.library.liked + library.library.history).filter { $0.isYouTube && !hidden.contains($0.id) }
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: "Твои миксы")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(titles.indices, id: \.self) { i in
-                        let tracks = (previews[i] ?? []).filter { !hidden.contains($0.id) }
-                        let seed = seeds.isEmpty ? nil : seeds[i % seeds.count]
-                        let picture = tracks.first?.thumbnailURL ?? seed?.thumbnailURL
-                        NavigationLink {
-                            MixTracks(title: titles[i], edition: i) { previews[i] = $0 }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 0) {
-                                MixSleeve(edition: i, url: picture)
-                                Text(titles[i]).font(.system(size: 14, weight: .semibold)).padding(.top, 8)
-                                Text(tracks.isEmpty ? hints[i] : songsText(tracks.count))
-                                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 2)
+            if !cards.isEmpty {
+                SectionTitle(title: "Твои миксы")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(cards.indices, id: \.self) { i in
+                            let mix = cards[i]
+                            NavigationLink {
+                                SmartPlaylistView(title: mix.title, tracks: mix.tracks)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    MixSleeve(edition: i, url: mix.cover)
+                                    Text(mix.title).font(.system(size: 14, weight: .semibold)).padding(.top, 8)
+                                    Text(mix.countText)
+                                        .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 2)
+                                }
+                                .lineLimit(1)
+                                .frame(width: 144, alignment: .leading)
                             }
-                            .lineLimit(1)
-                            .frame(width: 144, alignment: .leading)
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
             }
+        }
+        .onAppear { refresh(library.library, sync.remoteListening) }
+        .onChange(of: library.library.liked) { _ in refresh(library.library, sync.remoteListening) }
+        .onChange(of: library.library.playlists) { _ in refresh(library.library, sync.remoteListening) }
+        .onChange(of: library.library.local) { _ in refresh(library.library, sync.remoteListening) }
+        .onChange(of: library.library.disliked) { _ in refresh(library.library, sync.remoteListening) }
+        .onChange(of: library.library.artists) { _ in refresh(library.library, sync.remoteListening) }
+        .onChange(of: library.library.history) { history in
+            if cards.isEmpty || history.isEmpty { refresh(library.library, sync.remoteListening) }
+        }
+        .onChange(of: sync.remoteListening) { value in refresh(library.library, value) }
+        .onChange(of: phase) { phase in
+            if phase == .active && cachedDay != DailyMix.day(Date()) { refresh(library.library, sync.remoteListening) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refresh(library.library, sync.remoteListening)
         }
     }
 }
@@ -44,7 +67,7 @@ private struct MixSleeve: View {
     // Same six tints, 68-dot grid and corner marks as desktop mix_art.rs.
     private static let palette = [0x2b4fa1, 0x9c3e20, 0x46369b, 0xb24013, 0x176e6d, 0x6f346a]
     private var tint: Color {
-        let value = Self.palette[edition]
+        let value = Self.palette[edition % Self.palette.count]
         return Color(red: Double(value >> 16) / 255, green: Double((value >> 8) & 255) / 255,
                      blue: Double(value & 255) / 255)
     }
@@ -98,47 +121,5 @@ private struct MixSleeve: View {
         .frame(width: 144, height: 144)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .accessibilityHidden(true)
-    }
-}
-
-private struct MixTracks: View {
-    @EnvironmentObject private var library: LibraryStore
-    let title: String
-    let edition: Int
-    let onLoaded: ([Track]) -> Void
-    @State private var tracks: [Track] = []
-    @State private var error: String?
-    @State private var attempt = 0
-    @State private var loading = true
-
-    var body: some View {
-        Group {
-            if loading { ProgressView("Собираем микс…") }
-            else if let error {
-                VStack { Text(error); Button("Повторить") { attempt += 1 } }.padding()
-            } else { SmartPlaylistView(title: title, tracks: tracks) }
-        }
-        .navigationTitle(title)
-        .task(id: attempt) {
-            loading = true
-            defer { loading = false }
-            do {
-                let hidden = Set(library.library.disliked.map(\.id))
-                let seeds = (library.library.liked + library.library.history).filter { $0.isYouTube && !hidden.contains($0.id) }
-                var seed = edition == 2 ? seeds.randomElement() : nil
-                if seed == nil {
-                    let artist = seeds.first?.artist ?? "Ariana Grande"
-                    let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
-                    let query = [artist, genre.isEmpty ? "pop hits" : genre, "popular songs", "chill acoustic", "energetic dance", "night drive synthwave"][edition]
-                    seed = try await YTMusic.search(query, limit: 12).filter { !hidden.contains($0.id) }.randomElement()
-                }
-                guard let seed, let id = seed.videoId else { throw HKError("Для этого микса пока нет треков") }
-                var seen = hidden
-                let radio = try await YTMusic.radio(videoId: id)
-                tracks = ([seed] + radio).filter { seen.insert($0.id).inserted }
-                onLoaded(tracks)
-                error = nil
-            } catch { self.error = error.localizedDescription }
-        }
     }
 }
