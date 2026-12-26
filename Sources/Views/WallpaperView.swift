@@ -120,6 +120,9 @@ final class WallpaperStore: ObservableObject {
         let appearance: String
         let accent: String
         let accentHex: String
+        /// the ready-made theme and the cat; looks saved before 0.6.0 have neither
+        var ready: String?
+        var cat: String?
     }
     @Published var crop = WallpaperCrop() {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(crop), forKey: "wallpaper.crop") }
@@ -177,7 +180,8 @@ final class WallpaperStore: ObservableObject {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, looks.count < 12 else { return }
         let look = Look(id: UUID(), name: String(name.prefix(40)), backdrop: image != nil, crop: crop,
-                        appearance: appearance, accent: accent, accentHex: accentHex)
+                        appearance: appearance, accent: accent, accentHex: accentHex,
+                        ready: UserDefaults.standard.string(forKey: "look"), cat: UserDefaults.standard.string(forKey: "cat"))
         try createFolder()
         if let image { try image.write(to: lookFile(look), options: .atomic) }
         do { try saveLooks(looks + [look]) }
@@ -194,6 +198,8 @@ final class WallpaperStore: ObservableObject {
             try remove()
         }
         crop = look.crop
+        UserDefaults.standard.set(look.ready, forKey: "look")
+        UserDefaults.standard.set(look.cat, forKey: "cat")
     }
 
     func delete(_ look: Look) throws {
@@ -253,12 +259,14 @@ struct WallpaperImage: View {
 }
 
 struct WallpaperSettingsView: View {
+    @Environment(\.dress) private var dress
     @ObservedObject private var wallpaper = WallpaperStore.shared
     @State private var choosing = false
     @State private var error: String?
 
     var body: some View {
         List {
+            Group {
             if let bytes = wallpaper.image {
                 WallpaperImage(bytes: bytes, aspect: wallpaper.aspect, crop: wallpaper.crop)
                     .frame(width: 133, height: 265)
@@ -281,7 +289,10 @@ struct WallpaperSettingsView: View {
                 }
             }
             if let error { Text(error).foregroundStyle(.secondary) }
+            }
+            .themedRows()
         }
+        .screenBackground()
         .navigationTitle("Свой фон")
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.image]) { result in
             do {

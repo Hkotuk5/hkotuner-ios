@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.5.3"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "0.6.0"
+    CURRENT_PROJECT_VERSION: "21"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Manual
 targets:
@@ -45,6 +45,7 @@ targets:
         PRODUCT_NAME: hkotuner
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: cat-sleepy cat-love cat-cap cat-space cat-outline cat-vinyl cat-pixel cat-wink cat-king cat-shades cat-daynight cat-print
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Support/Info.plist

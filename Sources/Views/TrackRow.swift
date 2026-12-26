@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TrackRow: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var downloads = Downloads.shared
@@ -119,6 +120,7 @@ extension View {
 
 /// "add to playlist": the playlists, and a new one
 struct PlaylistPicker: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     let tracks: [Track]

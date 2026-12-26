@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct YearRecapView: View {
+    @Environment(\.dress) private var dress
     @ObservedObject private var stats = StatsStore.shared
     @ObservedObject private var sync = DeviceSync.shared
     @State private var selectedYear = ""
@@ -13,6 +14,7 @@ struct YearRecapView: View {
         var combined = remote[year] ?? ListeningSummary.Year()
         if let heard = local[year] { combined.add(heard) }
         return List {
+            Group {
             if !years.isEmpty {
                 Picker("Год", selection: Binding(get: { year }, set: { selectedYear = $0 })) {
                     ForEach(years, id: \.self) { Text($0).tag($0) }
@@ -52,6 +54,8 @@ struct YearRecapView: View {
             } else {
                 EmptyNote(icon: "chart.bar", title: "Пока нет итогов", text: "Послушай музыку или синхронизируй статистику с ПК.")
             }
+            }
+            .themedRows()
         }
         .screenBackground()
         .navigationTitle("Итоги года")

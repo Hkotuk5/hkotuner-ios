@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HomeView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var account: YTAccount
@@ -84,7 +85,8 @@ struct HomeView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 12) {
+            BrandCat()
             VStack(alignment: .leading, spacing: 2) {
                 Text("hkotuner").font(.caption.bold()).tracking(1).foregroundStyle(Theme.accent)
                 Text(greeting)
@@ -155,8 +157,32 @@ struct HomeView: View {
     }
 }
 
+/// the cat in the corner of the home page: plays a round on a new song and on a tap
+struct BrandCat: View {
+    static let size: CGFloat = 46
+    /// where it stands on the screen, for the opening to land on
+    static var place: CGRect?
+
+    @Environment(\.dress) private var dress
+    @EnvironmentObject private var player: Player
+    @State private var taps = 0
+
+    var body: some View {
+        let cat = ReadyLook.cat()
+        CatView(cat: cat, size: Self.size, cue: "\(cat) \(player.current?.id ?? "") \(taps)")
+            .background {
+                GeometryReader { geo in
+                    let place = geo.frame(in: .global)
+                    Color.clear.onAppear { Self.place = place }.onChange(of: place) { Self.place = $0 }
+                }
+            }
+            .onTapGesture { taps += 1 }
+    }
+}
+
 /// the playlists the app fills by itself, as chips under the wave
 struct SmartRow: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var stats = StatsStore.shared
 

@@ -69,12 +69,22 @@ jobs:
                       print(d["udid"]); sys.exit()
           ')
           echo "Simulator: $SIM"
+          mkdir -p /tmp/hkotuner-screens
           xcodebuild test \
             -project hkotuner.xcodeproj -scheme hkotuner \
             -destination "id=$SIM" \
             CODE_SIGNING_ALLOWED=NO \
             | tee test.log | grep -E "^(Test Suite|Test Case.*(passed|failed)|.*error:)|\*\* TEST" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" test.log
+
+      - name: Keep the pictures of the screens
+        if: ${{ always() && !inputs.package_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: /tmp/hkotuner-screens
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Build the unsigned .ipa
         run: |

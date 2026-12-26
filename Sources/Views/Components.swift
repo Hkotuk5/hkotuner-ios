@@ -4,6 +4,7 @@ import UIKit
 /// a cover from the internet, or a quiet note sign while there is none;
 /// `size: nil` fills the width as a square
 struct Artwork: View {
+    @Environment(\.dress) private var dress
     let url: URL?
     var size: CGFloat? = 48
     var radius: CGFloat = 8
@@ -39,6 +40,7 @@ struct Artwork: View {
 
 /// a playlist's own picture, else four of its covers, else its first one
 struct PlaylistCover: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var library: LibraryStore
     let playlist: Playlist
     var size: CGFloat? = 56
@@ -88,6 +90,7 @@ struct PlaylistCover: View {
 
 /// an album, playlist or artist on a shelf
 struct CardTile: View {
+    @Environment(\.dress) private var dress
     let card: MusicCard
     var width: CGFloat = 148
 
@@ -115,6 +118,7 @@ struct CardTile: View {
 
 /// a song on a shelf: a big cover, its name under it
 struct TrackTile: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     let track: Track
     var width: CGFloat = 148
@@ -126,7 +130,7 @@ struct TrackTile: View {
                     if player.current?.id == track.id {
                         Image(systemName: player.isPlaying ? "waveform" : "pause.fill")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(7)
                             .background(Circle().fill(Theme.accent))
                             .padding(8)
@@ -208,6 +212,7 @@ struct TrackShelf: View {
 }
 
 struct SectionTitle: View {
+    @Environment(\.dress) private var dress
     let title: String
     var more: AnyView? = nil
 
@@ -227,6 +232,7 @@ struct SectionTitle: View {
 
 /// «Слушать» and «Вперемешку» side by side
 struct PlayButtons: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     let tracks: [Track]
 
@@ -238,7 +244,7 @@ struct PlayButtons: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                     .background(Capsule().fill(Theme.accent))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
             }
             Button { player.shuffle(tracks) } label: {
                 Label("Вперемешку", systemImage: "shuffle")
@@ -256,6 +262,7 @@ struct PlayButtons: View {
 }
 
 struct EmptyNote: View {
+    @Environment(\.dress) private var dress
     let icon: String
     let title: String
     var text: String = ""
@@ -281,6 +288,7 @@ struct EmptyNote: View {
 
 /// the warm glow at the top of every screen
 struct ScreenBackground: View {
+    @Environment(\.dress) private var dress
     @ObservedObject private var wallpaper = WallpaperStore.shared
 
     var body: some View {
@@ -295,6 +303,11 @@ struct ScreenBackground: View {
 }
 
 extension View {
+    /// the rows of a settings list in the theme's own surface
+    func themedRows() -> some View {
+        listRowBackground(ReadyLook.current()?.own == nil ? nil : Theme.surface)
+    }
+
     func screenBackground() -> some View {
         scrollContentBackground(.hidden).background(ScreenBackground())
     }

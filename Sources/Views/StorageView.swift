@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct StorageView: View {
+    @Environment(\.dress) private var dress
     @ObservedObject private var downloads = Downloads.shared
     @State private var inventory: StorageInventory?
     @State private var pending: StorageGroup?
@@ -10,6 +11,7 @@ struct StorageView: View {
 
     var body: some View {
         List {
+            Group {
             if let inventory {
                 ForEach(StorageGroup.allCases) { group in
                     let items = inventory.items[group] ?? []
@@ -33,6 +35,8 @@ struct StorageView: View {
                 Text(error).font(.footnote)
                 Button("Обновить") { revision += 1 }
             }
+            }
+            .themedRows()
         }
         .screenBackground()
         .navigationTitle("Память")

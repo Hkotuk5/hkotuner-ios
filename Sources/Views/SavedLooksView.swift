@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SavedLooksView: View {
+    @Environment(\.dress) private var dress
     @ObservedObject private var wallpaper = WallpaperStore.shared
     @AppStorage("appearance") private var appearance = "dark"
     @AppStorage("accent") private var accent = "amber"
@@ -11,6 +12,7 @@ struct SavedLooksView: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 Button { name = ""; naming = true } label: {
                     Label("Сохранить текущую тему", systemImage: "plus")
@@ -41,6 +43,8 @@ struct SavedLooksView: View {
                 }
             }
             if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .themedRows()
         }
         .screenBackground()
         .navigationTitle("Мои темы")

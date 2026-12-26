@@ -3,6 +3,7 @@ import SwiftUI
 /// The song on the whole screen: cover (swipe it for the next or previous
 /// song), lyrics or the queue in its place, a scrubber and the controls.
 struct NowPlayingView: View {
+    @Environment(\.dress) private var dress
     enum Pane { case cover, lyrics, queue }
 
     @Environment(\.dismiss) private var dismiss
@@ -17,35 +18,20 @@ struct NowPlayingView: View {
     @State private var showArtist = false
     @State private var chooseDevice = false
     @State private var swipe: CGFloat = 0
+    @StateObject private var desk = LyricsDesk()
+    @ObservedObject private var notes = LyricsNotes.shared
+    @State private var ownWords = 0
+    @State private var beats = BeatMap()
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+
+    private struct Wanted: Equatable { let id: String?; let shown: Bool; let own: Int }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
             if let track = player.current {
-                Group {
-                    switch pane {
-                    case .cover:
-                        cover(track)
-                            .transition(paneTransition)
-                    case .lyrics:
-                        VStack(spacing: 0) {
-                            compactHeader(track)
-                            LyricsPane(track: track)
-                                .id(track.id)
-                        }
-                        .transition(paneTransition)
-                    case .queue:
-                        VStack(spacing: 0) {
-                            compactHeader(track)
-                            QueuePane()
-                        }
-                        .transition(paneTransition)
-                    }
-                }
-                .frame(maxHeight: .infinity)
-                if pane == .cover {
-                    titleRow(track).padding(.top, 20).transition(.opacity)
-                }
+                stage(track)
                 Scrubber(
                     position: player.position,
                     length: player.length,
@@ -72,6 +58,18 @@ struct NowPlayingView: View {
         .background { backdrop }
         .overlay(alignment: .top) { Toast() }
         .presentationDragIndicator(.hidden)
+        .task(id: Wanted(id: player.current?.id, shown: pane == .lyrics, own: ownWords)) {
+            guard pane == .lyrics, let track = player.current else { return }
+            await desk.load(track, length: player.length)
+        }
+        .onChange(of: player.length) { desk.fit(length: $0) }
+        // a stream or YouTube's own page gives no file to hear ahead: no beats there
+        .task(id: player.throughEngine ? player.engine.url : nil) {
+            beats = BeatMap()
+            guard player.throughEngine, let url = player.engine.url else { return }
+            let found = await Task.detached(priority: .utility) { BeatMap.read(url) }.value
+            if !Task.isCancelled { beats = found }
+        }
         .onChange(of: player.desktop?.id) { id in
             if id != nil && pane == .queue { pane = .cover }
         }
@@ -104,6 +102,142 @@ struct NowPlayingView: View {
         reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8))
     }
 
+    // MARK: the cover, and what stands around it
+
+    /// a song without words shows its cover instead of an empty page
+    private var alone: Bool { pane == .lyrics && desk.alone }
+    private var large: Bool { pane == .cover || alone }
+
+    /// the screen moves with the music
+    private var lively: Bool {
+        player.isPlaying && !reduceMotion && phase == .active && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    /// One cover for every pane: it shrinks into the corner over the words or
+    /// the queue and grows back from there.
+    private func stage(_ track: Track) -> some View {
+        GeometryReader { geo in
+            let foot: CGFloat = alone ? 124 : 76
+            let room = max(0, geo.size.height - foot - 12)
+            let side = large ? min(geo.size.width, room) : 56
+            ZStack(alignment: .topLeading) {
+                if large {
+                    VStack(spacing: 4) {
+                        titleRow(track)
+                        if alone { noWords(track).transition(.opacity) }
+                    }
+                    .frame(width: geo.size.width, height: foot, alignment: .bottom)
+                    .offset(y: geo.size.height - foot)
+                    .transition(.opacity)
+                } else {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            names(track, big: false)
+                            likeButton(track)
+                        }
+                        .frame(height: 56)
+                        .padding(.leading, 68)
+                        .padding(.vertical, 12)
+                        if pane == .queue { QueuePane() } else { words(track) }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .transition(paneTransition)
+                }
+                cover(track, side: side)
+                    .frame(width: side, height: side)
+                    .offset(x: large ? (geo.size.width - side) / 2 : 0, y: 12 + (large ? (room - side) / 2 : 0))
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86), value: large)
+        }
+    }
+
+    @ViewBuilder private func words(_ track: Track) -> some View {
+        if desk.loading || desk.lyrics == nil {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Ищу текст…").font(.footnote).foregroundStyle(Theme.muted)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 0) {
+                if desk.lines.isEmpty {
+                    ScrollView {
+                        Text(desk.lyrics?.plain ?? "")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                    }
+                } else {
+                    LyricLines(lines: desk.lines, sung: desk.sung, shift: notes.shift(track.id), beats: beats)
+                        .id(track.id)
+                }
+                wordsBar(track)
+            }
+        }
+    }
+
+    /// under the words: when they are out of time, or not the right ones
+    private func wordsBar(_ track: Track) -> some View {
+        let shift = notes.shift(track.id)
+        return HStack(spacing: 4) {
+            if !desk.lines.isEmpty {
+                Button("Раньше") { notes.move(track.id, by: -0.25) }.frame(minHeight: 44)
+                Text(shift == 0 ? "Текст не вовремя?" : "Сдвиг \(String(format: "%+.2f", shift)) с")
+                    .foregroundStyle(Theme.muted).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.horizontal, 6)
+                Button("Позже") { notes.move(track.id, by: 0.25) }.frame(minHeight: 44)
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Button { paste(track) } label: { Label("Вставить свой текст", systemImage: "doc.on.clipboard") }
+                Button { search(track) } label: { Label("Найти в браузере", systemImage: "safari") }
+                if desk.lyrics?.own == true {
+                    Button(role: .destructive) { forget(track) } label: { Label("Удалить свой текст", systemImage: "trash") }
+                }
+            } label: {
+                Text(desk.lyrics?.own == true ? "Твой текст" : "Другой текст").frame(minHeight: 44)
+            }
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Theme.ink)
+        .buttonStyle(.plain)
+    }
+
+    private func noWords(_ track: Track) -> some View {
+        HStack(spacing: 14) {
+            Text(desk.loading ? "Ищу текст…" : "Текст не найден").foregroundStyle(Theme.muted)
+            Button("Вставить текст") { paste(track) }.frame(minHeight: 44)
+            Button("Найти в браузере") { search(track) }.frame(minHeight: 44)
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Theme.ink)
+        .lineLimit(1).minimumScaleFactor(0.75)
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func paste(_ track: Track) {
+        do {
+            try notes.setOwn(track.id, UIPasteboard.general.string ?? "")
+            ownWords += 1
+        } catch { player.message = error.localizedDescription }
+    }
+
+    private func forget(_ track: Track) {
+        do {
+            try notes.setOwn(track.id, nil)
+            ownWords += 1
+        } catch { player.message = error.localizedDescription }
+    }
+
+    private func search(_ track: Track) {
+        var page = URLComponents(string: "https://www.google.com/search")!
+        page.queryItems = [URLQueryItem(name: "q", value: "\(track.artist) \(track.title) текст песни")]
+        if let url = page.url { openURL(url) }
+    }
+
     // MARK: parts
 
     private var backdrop: some View {
@@ -123,6 +257,7 @@ struct NowPlayingView: View {
                         .opacity(0.6)
                     }
                 }
+                .modifier(Drift(player: player, beats: beats, lively: lively))
                 .clipped()
             LinearGradient(
                 colors: [Theme.background.opacity(0.15), Theme.background.opacity(0.55), Theme.background.opacity(0.95)],
@@ -174,50 +309,49 @@ struct NowPlayingView: View {
         .padding(.top, 6)
     }
 
-    private func cover(_ track: Track) -> some View {
-        GeometryReader { geo in
-            let side = max(0, min(geo.size.width, geo.size.height))
+    private func cover(_ track: Track, side: CGFloat) -> some View {
+        let radius = large ? min(side * 0.13, 42) : 10
+        return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !lively || beats.beats.isEmpty)) { _ in
+            let at = lively ? player.lyricPosition : -1
             ZStack {
-                Artwork(url: track.thumbnailURL, size: side, radius: min(side * 0.13, 42))
+                Artwork(url: track.thumbnailURL, size: nil, radius: radius)
                     .overlay {
-                        RoundedRectangle(cornerRadius: min(side * 0.13, 42), style: .continuous)
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
                             .strokeBorder(.white.opacity(0.18), lineWidth: 1)
                     }
                     .id(track.id)
                     .transition(.opacity)
             }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: track.id)
-                .scaleEffect(reduceMotion || player.isPlaying || player.isLoading ? 1 : 0.86)
-                .shadow(color: .black.opacity(player.isPlaying ? 0.45 : 0.25), radius: 30, y: 16)
-                .offset(x: swipe)
-                .rotationEffect(.degrees(reduceMotion ? 0 : Double(swipe) / 40))
-                .opacity(1 - min(0.5, abs(Double(swipe)) / 400))
-                .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.78), value: player.isPlaying)
-                .frame(width: geo.size.width, height: geo.size.height)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 12)
-                        .onChanged { swipe = $0.translation.width }
-                        .onEnded { value in
-                            let dx = value.translation.width
-                            if dx < -90 { player.next() } else if dx > 90 { player.previous() }
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { swipe = 0 }
-                        }
-                )
-                .accessibilityLabel("Обложка")
-                .accessibilityHint("Смахни влево — следующая песня, вправо — предыдущая")
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: track.id)
+            .background { Halo(ages: beats.ages(at: at), side: side, radius: radius) }
+            .scaleEffect(1 + 0.016 * beats.kick(at: at))
         }
-        .padding(.top, 12)
+        .scaleEffect(reduceMotion || !large || player.isPlaying || player.isLoading ? 1 : 0.86)
+        .shadow(color: .black.opacity(large ? player.isPlaying ? 0.45 : 0.25 : 0), radius: 30, y: 16)
+        .offset(x: swipe)
+        .rotationEffect(.degrees(reduceMotion ? 0 : Double(swipe) / 40))
+        .opacity(1 - min(0.5, abs(Double(swipe)) / 400))
+        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.78), value: player.isPlaying)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { swipe = $0.translation.width }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    if dx < -90 { player.next() } else if dx > 90 { player.previous() }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { swipe = 0 }
+                },
+            including: large ? .all : .none
+        )
+        .onTapGesture { if !large { show(.cover) } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Обложка")
+        .accessibilityHint(large ? "Смахни влево — следующая песня, вправо — предыдущая" : "Вернуться к обложке")
+        .accessibilityAction { if !large { show(.cover) } }
     }
 
-    /// a small cover and the names, above the lyrics or the queue
-    private func compactHeader(_ track: Track) -> some View {
-        HStack(spacing: 12) {
-            Artwork(url: track.thumbnailURL, size: 56, radius: 10)
-            names(track, big: false)
-            likeButton(track)
-        }
-        .padding(.vertical, 12)
+    private func show(_ which: Pane) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)) { pane = which }
     }
 
     private func titleRow(_ track: Track) -> some View {
@@ -285,8 +419,8 @@ struct NowPlayingView: View {
                     RoundedRectangle(cornerRadius: player.isPlaying ? 24 : 32, style: .continuous).fill(Theme.accent.gradient)
                     PlaybackGlyph(playing: player.isPlaying, loading: player.isLoading)
                         .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(.black)
-                        .tint(.black)
+                        .foregroundStyle(Theme.onAccent)
+                        .tint(Theme.onAccent)
                 }
                 .frame(width: 76, height: 64)
                 .shadow(color: Theme.accent.opacity(0.35), radius: 16, y: 6)
@@ -352,7 +486,7 @@ struct NowPlayingView: View {
 
     private func barItem<Content: View>(active: Bool, @ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .foregroundStyle(active ? Color.black : Theme.ink)
+            .foregroundStyle(active ? Theme.onAccent : Theme.ink)
             .lineLimit(1).minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(active ? Theme.accent : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -372,9 +506,7 @@ struct NowPlayingView: View {
 
     private func paneButton(_ which: Pane, _ icon: String, _ label: String) -> some View {
         Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
-                pane = pane == which ? .cover : which
-            }
+            show(pane == which ? .cover : which)
         } label: {
             barItem(active: pane == which) { VStack { Image(systemName: icon); Text(label).font(.caption2) } }
         }
@@ -406,8 +538,28 @@ struct NowPlayingView: View {
     }
 }
 
+/// The blurred cover wanders with the song and gives a little with the beat; it
+/// goes by the song's clock, so on pause it stands where it was.
+private struct Drift: ViewModifier {
+    let player: Player
+    let beats: BeatMap
+    let lively: Bool
+
+    func body(content: Content) -> some View {
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !lively)) { _ in
+                let at = player.lyricPosition
+                content
+                    .scaleEffect(1.12 + 0.01 * beats.kick(at: at))
+                    .offset(x: geo.size.width * 0.045 * sin(at * 0.31), y: geo.size.height * 0.045 * cos(at * 0.23))
+            }
+        }
+    }
+}
+
 /// A thick progress line: drag anywhere on it to move through the song.
 struct Scrubber: View {
+    @Environment(\.dress) private var dress
     let position: Double
     let length: Double
     var note: String? = nil
@@ -464,130 +616,9 @@ struct Scrubber: View {
     }
 }
 
-/// the words of the song; synced lines follow the music and can be tapped
-struct LyricsPane: View {
-    @EnvironmentObject private var player: Player
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let track: Track
-    @State private var lyrics: Lyrics?
-    @State private var originalLines: [LyricLine] = []
-    @State private var lines: [LyricLine] = []
-    @State private var loading = true
-
-    var body: some View {
-        Group {
-            if loading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !lines.isEmpty {
-                synced
-            } else if let plain = lyrics?.plain {
-                ScrollView {
-                    Text(plain)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Theme.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 12)
-                }
-            } else {
-                EmptyNote(icon: "quote.bubble", title: "Текста нет", text: "LRCLIB пока не знает слов этой песни.")
-                    .frame(maxHeight: .infinity)
-            }
-        }
-        .task(id: track.id) {
-            loading = true
-            let found = await LyricsService.shared.find(track)
-            guard !Task.isCancelled else { return }
-            lyrics = found
-            originalLines = found?.synced.map(LyricsService.parseSynced) ?? []
-            lines = LyricsService.displayTimeline(originalLines, duration: player.length)
-            loading = false
-        }
-        .onChange(of: player.length) { length in
-            lines = LyricsService.displayTimeline(originalLines, duration: length)
-        }
-    }
-
-    private var synced: some View {
-        TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying || player.webAd)) { _ in
-            synced(at: player.lyricPosition)
-        }
-    }
-
-    private func synced(at position: Double) -> some View {
-        let now = LyricsService.current(lines, at: position)
-        return GeometryReader { geometry in
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(lines) { line in
-                            lyricRow(line, active: line.id == now, past: line.id < (now ?? -1), position: position)
-                                .id(line.id)
-                        }
-                    }
-                    .padding(.vertical, max(12, geometry.size.height / 2 - 24))
-                }
-                .mask {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.13),
-                        .init(color: .black, location: 0.87),
-                        .init(color: .clear, location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                }
-                .onAppear {
-                    if let now { proxy.scrollTo(now, anchor: .center) }
-                }
-                .onChange(of: now) { id in
-                    guard let id else {
-                        if let first = lines.first { proxy.scrollTo(first.id, anchor: .center) }
-                        return
-                    }
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.36)) {
-                        proxy.scrollTo(id, anchor: .center)
-                    }
-                }
-            }
-        }
-    }
-
-    private func lyricRow(_ line: LyricLine, active: Bool, past: Bool, position: Double) -> some View {
-        let text = line.text.isEmpty ? "♪" : line.text
-        return Button { player.seek(to: max(0, line.time)) } label: {
-            Group {
-                if active && !line.words.isEmpty {
-                    LyricSweep(line: line, offset: position - line.time,
-                               span: LyricsService.lineSpan(line, in: lines, duration: player.length),
-                               reduceMotion: reduceMotion)
-                } else {
-                    Text(text).foregroundStyle(active ? Theme.ink : Theme.muted.opacity(past ? 0.78 : 1))
-                }
-            }
-            .multilineTextAlignment(.leading)
-            .font(.title3.weight(.bold))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(minHeight: 44)
-            .background(active ? Theme.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(Theme.accent)
-                    .frame(width: 3)
-                    .padding(.vertical, 9)
-                    .opacity(active ? 1 : 0)
-            }
-            .offset(x: active && !reduceMotion ? 3 : 0)
-            .contentShape(Rectangle())
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.23), value: active)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
-    }
-}
-
 /// what plays next: drag to reorder, swipe to remove
 struct QueuePane: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
     @State private var naming = false

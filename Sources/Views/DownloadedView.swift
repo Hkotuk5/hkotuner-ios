@@ -36,6 +36,7 @@ struct DownloadAction: View {
 }
 
 struct OfflineSourceView: View {
+    @Environment(\.dress) private var dress
     let track: Track
     @Environment(\.dismiss) private var dismiss
     @State private var recordings: [Track] = []
@@ -50,6 +51,7 @@ struct OfflineSourceView: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 Section {
                     Button { importing = true } label: { Label("Выбрать аудиофайл", systemImage: "folder") }
                 } header: { Text(track.title) } footer: {
@@ -75,7 +77,10 @@ struct OfflineSourceView: View {
                 }
                 if saving { ProgressView("Сохраняем на iPhone…") }
                 if let message { Text(message).font(.footnote) }
+                }
+                .themedRows()
             }
+            .screenBackground()
             .disabled(saving)
             .navigationTitle("Скачать песню")
             .navigationBarTitleDisplayMode(.inline)

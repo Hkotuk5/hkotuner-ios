@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SearchView: View {
+    @Environment(\.dress) private var dress
     private enum Provider: String, CaseIterable, Identifiable {
         case youtube = "YouTube Music", soundCloud = "SoundCloud", saved = "Медиатека"
         var id: String { rawValue }
@@ -135,7 +136,7 @@ struct SearchView: View {
                     ForEach(Provider.allCases) { choice in
                         Button { provider = choice } label: {
                             Text(choice.rawValue).font(.subheadline.weight(.semibold))
-                                .foregroundStyle(provider == choice ? Color.black : Theme.ink)
+                                .foregroundStyle(provider == choice ? Theme.onAccent : Theme.ink)
                                 .padding(.horizontal, 14).frame(minHeight: 44)
                                 .background(provider == choice ? Theme.accent : Theme.surface, in: Capsule())
                         }
@@ -292,6 +293,7 @@ private struct LinkText: Identifiable {
 
 /// an artist, album or playlist found in search
 struct CardRow: View {
+    @Environment(\.dress) private var dress
     let card: MusicCard
 
     var body: some View {
@@ -316,6 +318,7 @@ struct CardRow: View {
 
 /// a pasted link to a playlist: read, matched, shown, kept
 struct LinkImportView: View {
+    @Environment(\.dress) private var dress
     @Environment(\.dismiss) private var dismiss
     let link: String
     @State private var shared: SharedPlaylist?

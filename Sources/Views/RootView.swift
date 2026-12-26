@@ -23,6 +23,7 @@ struct RootView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: sync.needsAccount)
         .onOpenURL(perform: open)
+        .overlay { OpeningView() }
     }
 
     private var libraryTabs: some View {
@@ -107,6 +108,7 @@ struct RootView: View {
 
 /// a message from the player at the top of the screen, gone after a while
 struct Toast: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
 
     var body: some View {
@@ -135,6 +137,7 @@ struct Toast: View {
 
 /// the song that plays, floating over the bottom of every screen
 struct MiniPlayer: View {
+    @Environment(\.dress) private var dress
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
@@ -174,7 +177,7 @@ struct MiniPlayer: View {
                 Button { player.toggle() } label: {
                     PlaybackGlyph(playing: player.isPlaying, loading: player.isLoading)
                         .font(.headline)
-                        .foregroundStyle(.black).tint(.black)
+                        .foregroundStyle(Theme.onAccent).tint(Theme.onAccent)
                         .frame(width: 40, height: 40).background(Theme.accent, in: Circle())
                 }
                 .accessibilityLabel(player.isPlaying ? "Пауза" : "Играть")
@@ -224,6 +227,7 @@ struct MiniPlayer: View {
 
 /// a playlist someone sent: what is in it, and keeping or playing it
 struct IncomingPlaylistView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss

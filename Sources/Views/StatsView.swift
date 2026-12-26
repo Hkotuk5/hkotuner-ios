@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Minutes, streaks and favourites, counted on this phone.
 struct StatsView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     @ObservedObject private var stats = StatsStore.shared
     @State private var confirmReset = false

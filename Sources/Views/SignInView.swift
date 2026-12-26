@@ -6,6 +6,7 @@ import WebKit
 /// (YTAuth, in the Keychain). The page runs in a private web view that
 /// forgets everything when it closes.
 struct SignInView: View {
+    @Environment(\.dress) private var dress
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var account: YTAccount
     @State private var loading = true

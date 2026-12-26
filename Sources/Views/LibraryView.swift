@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     @ObservedObject private var downloads = Downloads.shared
     @EnvironmentObject private var library: LibraryStore
@@ -157,7 +158,7 @@ struct LibraryView: View {
                 }.accessibilityLabel("Перемешать любимые")
             }
         }
-        .buttonStyle(.plain).foregroundStyle(.black).padding(20)
+        .buttonStyle(.plain).foregroundStyle(Theme.onAccent).padding(20)
         .background(Theme.accent.gradient)
         .overlay(alignment: .trailing) {
             Image(systemName: "heart.fill").resizable().scaledToFit().frame(width: 144)
@@ -210,6 +211,7 @@ extension UTType {
 
 /// a list of songs with play / shuffle buttons on top
 struct TrackListView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     let title: String
     let tracks: [Track]
@@ -277,6 +279,7 @@ struct HistoryView: View {
 }
 
 struct HiddenView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
@@ -300,6 +303,7 @@ struct HiddenView: View {
 }
 
 struct ArtistsView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
@@ -327,6 +331,7 @@ struct ArtistsView: View {
 }
 
 struct PlaylistView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     let playlistId: String

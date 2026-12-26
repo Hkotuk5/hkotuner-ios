@@ -13,6 +13,8 @@ struct HkotunerApp: App {
     @AppStorage("accent.custom") private var customAccent = "#f0a640"
     @AppStorage("accent.fromCover") private var accentFromCover = false
     @AppStorage("appearance") private var appearance = "dark"
+    @AppStorage("look") private var look = ""
+    @AppStorage("cat") private var cat = ""
     @State private var artworkAccent: (url: URL, hex: UInt32)?
     @Environment(\.scenePhase) private var phase
 
@@ -25,6 +27,7 @@ struct HkotunerApp: App {
 
     var body: some Scene {
         WindowGroup {
+            let _ = Theme.show(accentHex)
             RootView()
                 .environmentObject(player)
                 .environmentObject(library)
@@ -32,6 +35,7 @@ struct HkotunerApp: App {
                 .preferredColorScheme(scheme)
                 .tint(activeAccent)
                 .accentColor(activeAccent)
+                .environment(\.dress, "\(look) \(cat) \(appearance) \(accentHex)")
                 .task(id: accentFromCover ? player.current?.thumbnailURL : nil) {
                     guard accentFromCover, let url = player.current?.thumbnailURL,
                           let hex = await Theme.accentFromArtwork(url), !Task.isCancelled else { return }
@@ -80,11 +84,13 @@ struct HkotunerApp: App {
         }
     }
 
-    private var activeAccent: Color {
+    private var activeAccent: Color { Theme.color(accentHex) }
+
+    private var accentHex: UInt32 {
         if accentFromCover, let value = artworkAccent, value.url == player.current?.thumbnailURL {
-            return Theme.color(value.hex)
+            return value.hex
         }
-        return Theme.color(accent, custom: customAccent)
+        return Theme.hex(Theme.color(accent, custom: customAccent)).flatMap { UInt32($0.dropFirst(), radix: 16) } ?? 0xf0a640
     }
 }
 
@@ -92,10 +98,33 @@ enum Theme {
     /// the chosen accent, from the environment (`.tint` / `.accentColor` at the root)
     static var accent: Color { Color.accentColor }
 
-    static let background = dynamic(dark: (0.047, 0.043, 0.039), light: (0.976, 0.965, 0.949))
-    static let surface = dynamic(dark: (0.106, 0.100, 0.092), light: (0.925, 0.910, 0.890))
-    static let ink = dynamic(dark: (0.953, 0.945, 0.933), light: (0.098, 0.090, 0.082))
-    static let muted = dynamic(dark: (0.953, 0.945, 0.933), light: (0.098, 0.090, 0.082), alpha: 0.55)
+    /// the accent being shown, set at the root before the views are drawn
+    private(set) static var accentHex: UInt32 = 0xf0a640
+    static func show(_ accent: UInt32) { accentHex = accent }
+    /// text and signs on the accent: black, or white where the accent is too dark for it
+    static var onAccent: Color { light(accentHex) > 0.179 ? .black : .white }
+
+    static var background: Color { worn(0) ?? plainBackground }
+    static var surface: Color { worn(1) ?? plainSurface }
+    static var ink: Color { worn(2) ?? plainInk }
+    static var muted: Color { worn(3) ?? plainMuted }
+
+    /// a colour of the ready-made theme, if it has its own
+    private static func worn(_ part: Int) -> Color? { (ReadyLook.current()?.own?[part]).map { color($0) } }
+
+    private static let plainBackground = dynamic(dark: (0.047, 0.043, 0.039), light: (0.976, 0.965, 0.949))
+    private static let plainSurface = dynamic(dark: (0.106, 0.100, 0.092), light: (0.925, 0.910, 0.890))
+    private static let plainInk = dynamic(dark: (0.953, 0.945, 0.933), light: (0.098, 0.090, 0.082))
+    private static let plainMuted = dynamic(dark: (0.953, 0.945, 0.933), light: (0.098, 0.090, 0.082), alpha: 0.55)
+
+    /// relative luminance, 0…1
+    static func light(_ rgb: UInt32) -> Double {
+        let parts = [16, 8, 0].map { shift -> Double in
+            let v = Double((rgb >> UInt32(shift)) & 255) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+    }
 
     static let accents: [(id: String, name: String, color: Color)] = [
         ("amber", "Янтарь", color(0xf0a640)),

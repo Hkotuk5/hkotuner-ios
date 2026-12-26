@@ -40,6 +40,7 @@ private struct WaveBackdrop: View {
 }
 
 struct WaveCard: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
 
     var body: some View {
@@ -68,7 +69,7 @@ struct WaveCard: View {
                     }
                     Spacer(minLength: 0)
                     PlaybackGlyph(playing: player.isWave && player.isPlaying, loading: player.isWave && player.isLoading)
-                        .font(.title2.bold()).foregroundStyle(.black).tint(.black)
+                        .font(.title2.bold()).foregroundStyle(Theme.onAccent).tint(Theme.onAccent)
                         .frame(width: 58, height: 58).background(Theme.accent, in: Circle())
                 }
                 .contentShape(Rectangle())
@@ -88,6 +89,7 @@ struct WaveCard: View {
 }
 
 struct WaveOptionsView: View {
+    @Environment(\.dress) private var dress
     @AppStorage("wave.animate") private var animate = true
     @AppStorage("wave.genre") private var genre = ""
     @AppStorage("wave.mode") private var mode = "balanced"
@@ -105,6 +107,7 @@ struct WaveOptionsView: View {
 
     var body: some View {
         Form {
+            Group {
             WaveBackdrop(playing: true).frame(height: 150).listRowInsets(EdgeInsets())
             Section("Подбор музыки") {
                 Picker("Жанр", selection: $genre) {
@@ -120,7 +123,10 @@ struct WaveOptionsView: View {
             }
             Text("Новый подбор начнётся, когда снова нажмёшь «Слушать» на главной.").font(.footnote)
             Section("Оформление") { Toggle("Анимация волны", isOn: $animate) }
+            }
+            .themedRows()
         }
+        .screenBackground()
         .navigationTitle("Моя волна")
     }
 }

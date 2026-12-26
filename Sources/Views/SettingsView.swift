@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    @Environment(\.dress) private var dress
     let category: String?
 
     init(category: String? = nil) {
@@ -33,6 +34,7 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            Group {
             if category == nil {
                 NavigationLink { SettingsView(category: "Профиль и аккаунты") } label: { Label("Профиль и аккаунты", systemImage: "person.crop.circle") }
                 NavigationLink { SettingsView(category: "Звук и плеер") } label: { Label("Звук и плеер", systemImage: "slider.vertical.3") }
@@ -71,13 +73,23 @@ struct SettingsView: View {
             }
 
             } else if category == "Оформление" {
+            Section("Готовые темы") { ReadyLooks() }
+            Section {
+                CatPicker()
+            } header: { Text("Котик") } footer: {
+                Text("По умолчанию котик меняется вместе с темой. Можно выбрать другого.")
+            }
             Section("Оформление") {
                 NavigationLink("Свой фон") { WallpaperSettingsView() }
                 NavigationLink("Мои темы") { SavedLooksView() }
                 NavigationLink("Порядок блоков на главной") { HomeOrderSettings() }
                 NavigationLink("Кнопки мини-плеера") { MiniPlayerSettings() }
                 Toggle("Акцент по обложке", isOn: $coverAccent)
-                Picker("Тема", selection: $appearance) {
+                Picker("Тема", selection: Binding(get: { appearance }, set: {
+                    // a plain mode takes the ready-made theme off
+                    appearance = $0
+                    UserDefaults.standard.removeObject(forKey: "look")
+                })) {
                     Text("Тёмная").tag("dark")
                     Text("Светлая").tag("light")
                     Text("Как в системе").tag("system")
@@ -186,6 +198,8 @@ struct SettingsView: View {
                 Text("hkotuner для iPhone. Песни ищутся в YouTube Music, звук берётся напрямую с YouTube, тексты — из LRCLIB. Новая версия ставится так же, как первая: скачай .ipa и установи через Sideloadly или SideStore поверх старой — библиотека останется.")
             }
             }
+            }
+            .themedRows()
         }
         .screenBackground()
         .navigationTitle(category ?? "Настройки")
@@ -302,6 +316,7 @@ struct SettingsView: View {
 
 /// Ten bands, dragged up and down, and the desktop's presets.
 struct EqualizerView: View {
+    @Environment(\.dress) private var dress
     @ObservedObject private var audio = AudioSettings.shared
     @EnvironmentObject private var player: Player
 
@@ -335,7 +350,7 @@ struct EqualizerView: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
                                     .background(Capsule().fill(audio.preset == preset.id ? Theme.accent : Theme.surface))
-                                    .foregroundStyle(audio.preset == preset.id ? .black : Theme.ink)
+                                    .foregroundStyle(audio.preset == preset.id ? Theme.onAccent : Theme.ink)
                             }
                             .buttonStyle(.plain)
                         }
@@ -357,6 +372,7 @@ struct EqualizerView: View {
 
 /// one band: a line with a knob, -12…+12 dB
 struct EQBand: View {
+    @Environment(\.dress) private var dress
     let value: Double
     let label: String
     let onChange: (Double) -> Void
@@ -397,6 +413,7 @@ struct EQBand: View {
 
 /// the hidden YouTube page on screen: sign in or answer YouTube here
 struct WebPlayerPage: View {
+    @Environment(\.dress) private var dress
     var body: some View {
         WebPlayerScreen()
             .ignoresSafeArea(edges: .bottom)

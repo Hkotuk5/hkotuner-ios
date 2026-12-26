@@ -2,6 +2,7 @@ import SwiftUI
 
 /// An artist's page: popular songs, albums, singles, similar artists, follow.
 struct ArtistView: View {
+    @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: LibraryStore
     /// nil: found by name first
@@ -101,7 +102,7 @@ struct ArtistView: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .background(Capsule().fill(Theme.accent))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAccent)
                     }
                 }
             }
@@ -115,6 +116,7 @@ struct ArtistView: View {
 
 /// An album, or a playlist from YouTube Music: its songs, play, keep, share.
 struct AlbumView: View {
+    @Environment(\.dress) private var dress
     enum Kind { case album, playlist }
 
     @EnvironmentObject private var player: Player

@@ -3,6 +3,7 @@ import AVKit
 import SwiftUI
 
 struct PlaybackDevicePicker: View {
+    @Environment(\.dress) private var dress
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var player: Player
     @ObservedObject private var sync = DeviceSync.shared
@@ -16,6 +17,7 @@ struct PlaybackDevicePicker: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 Section("Аудиовыход iPhone") {
                     HStack(spacing: 12) {
                         Label(outputs, systemImage: "iphone")
@@ -66,7 +68,10 @@ struct PlaybackDevicePicker: View {
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
                 }
+                }
+                .themedRows()
             }
+            .screenBackground()
             .disabled(switching)
             .navigationTitle("Устройства")
             .navigationBarTitleDisplayMode(.inline)

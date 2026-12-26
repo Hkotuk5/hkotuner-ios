@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct OnlineAccountView: View {
+    @Environment(\.dress) private var dress
     private let startScreen: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -18,6 +19,7 @@ struct OnlineAccountView: View {
 
     var body: some View {
         List {
+            Group {
             if let current = sync.onlineUsername {
                 Section {
                     LabeledContent("Аккаунт", value: current)
@@ -45,7 +47,10 @@ struct OnlineAccountView: View {
             if let message = note ?? sync.error {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
+            }
+            .themedRows()
         }
+        .screenBackground()
         .navigationTitle(startScreen ? "hkotuner" : "Онлайн-аккаунт")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: working)
         .onAppear {

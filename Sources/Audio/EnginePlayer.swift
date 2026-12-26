@@ -39,6 +39,7 @@ final class EnginePlayer {
     }
 
     var hasFile: Bool { file != nil }
+    var url: URL? { file?.url }
 
     var duration: Double {
         guard let file else { return 0 }

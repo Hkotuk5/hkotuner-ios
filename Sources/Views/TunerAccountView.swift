@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TunerAccountView: View {
+    @Environment(\.dress) private var dress
     private enum Mode { case login, register, forgot, reset }
     @ObservedObject private var account = TunerAccount.shared
     @State private var mode = Mode.login
@@ -17,6 +18,7 @@ struct TunerAccountView: View {
 
     var body: some View {
         Form {
+            Group {
             if let session = account.session {
                 Section("Профиль") { LabeledContent("Логин", value: session.username) }
                 if let mail = account.mail {
@@ -97,7 +99,10 @@ struct TunerAccountView: View {
             }
             if busy { ProgressView() }
             if !message.isEmpty { Text(message).font(.footnote) }
+            }
+            .themedRows()
         }
+        .screenBackground()
         .onChange(of: scenePhase) { if $0 != .active { showPassword = false } }
         .onDisappear { showPassword = false }
         .disabled(busy)
