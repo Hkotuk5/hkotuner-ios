@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ListenerAvatar: View {
+    @Environment(\.dress) private var dress
     let profile: ListenerProfile?
     let fallback: String
     let size: CGFloat
@@ -62,7 +63,7 @@ struct ListenerProfileSettings: View {
             photo = nil
         }
         .sheet(item: $cropImage) { image in
-            AvatarCropView(image: image, onSave: saveAvatar)
+            AvatarCropView(image: image, onSave: saveAvatar).sheetLook()
         }
 
         Button { choosing = true } label: { Label("Аватар из файла…", systemImage: "folder") }

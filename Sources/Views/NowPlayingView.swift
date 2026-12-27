@@ -77,17 +77,19 @@ struct NowPlayingView: View {
         }
         .sheet(isPresented: $chooseDevice) {
             PlaybackDevicePicker()
+                .sheetLook()
                 .presentationDetents([.medium, .large])
         }
-        .sheet(item: $offlineTrack) { OfflineSourceView(track: $0) }
+        .sheet(item: $offlineTrack) { OfflineSourceView(track: $0).sheetLook() }
             .sheet(isPresented: $picking) {
-            if let track = player.current { PlaylistPicker(tracks: [track]) }
+            if let track = player.current { PlaylistPicker(tracks: [track]).sheetLook() }
         }
         .sheet(isPresented: $showEqualizer) {
             NavigationStack {
                 EqualizerView()
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showEqualizer = false } } }
             }
+            .sheetLook()
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showArtist) {
@@ -96,6 +98,7 @@ struct NowPlayingView: View {
                     ArtistView(artistId: track.artistId, name: LyricsService.mainArtist(track.artist))
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showArtist = false } } }
                 }
+                .sheetLook()
             }
         }
     }

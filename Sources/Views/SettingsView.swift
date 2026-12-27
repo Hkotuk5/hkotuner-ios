@@ -206,8 +206,8 @@ struct SettingsView: View {
         .onAppear {
             configChecked = ClientConfigStore.shared.lastChecked
         }
-        .sheet(isPresented: $signingIn) { SignInView() }
-        .sheet(isPresented: $chooseDevice) { PlaybackDevicePicker() }
+        .sheet(isPresented: $signingIn) { SignInView().sheetLook() }
+        .sheet(isPresented: $chooseDevice) { PlaybackDevicePicker().sheetLook() }
         .confirmationDialog("Выйти из YouTube Music?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Выйти", role: .destructive) { account.signOut() }
         } message: {

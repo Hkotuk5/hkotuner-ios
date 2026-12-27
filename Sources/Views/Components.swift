@@ -309,8 +309,12 @@ extension View {
     }
 
     func screenBackground() -> some View {
-        scrollContentBackground(.hidden).background(ScreenBackground())
+        scrollContentBackground(.hidden).modifier(MiniPlayerRoom()).background(ScreenBackground())
     }
+
+    /// what a sheet does not get from the screen under it: the accent for its
+    /// buttons and switches, and no room for the mini player, which it covers
+    func sheetLook() -> some View { modifier(SheetLook()) }
 
     /// iOS 26 glass where there is one, a material elsewhere
     @ViewBuilder

@@ -33,10 +33,10 @@ struct RootView: View {
             screen(LibraryView(), "Медиатека", "square.stack.fill", 2)
         }
         .sheet(isPresented: $showNowPlaying) {
-            NowPlayingView()
+            NowPlayingView().sheetLook()
         }
         .sheet(item: $incoming) { shared in
-            IncomingPlaylistView(shared: shared)
+            IncomingPlaylistView(shared: shared).sheetLook()
         }
         .overlay(alignment: .top) { Toast() }
         .task(id: sync.onlineUsername) {
@@ -58,23 +58,14 @@ struct RootView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { editingAccount = false } }
                 }
             }
+            .sheetLook()
         }
 
     }
 
     private func screen<V: View>(_ content: V, _ title: String, _ icon: String, _ tag: Int) -> some View {
         content
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                ZStack {
-                    if player.current != nil || player.desktop != nil {
-                        MiniPlayer { showNowPlaying = true }
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 6)
-                            .transition(.opacity.combined(with: .offset(y: 12)))
-                    }
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: player.current != nil || player.desktop != nil)
-            }
+            .modifier(UnderMiniPlayer { showNowPlaying = true })
             .tabItem { Label(title, systemImage: icon) }
             .tag(tag)
     }
@@ -103,6 +94,67 @@ struct RootView: View {
         } catch {
             player.message = error.localizedDescription
         }
+    }
+}
+
+private struct MiniPlayerHeightKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// how much of a screen's bottom the mini player covers
+    var miniPlayerHeight: CGFloat {
+        get { self[MiniPlayerHeightKey.self] }
+        set { self[MiniPlayerHeightKey.self] = newValue }
+    }
+}
+
+/// The mini player over a tab. An inset set out here does not reach the lists
+/// opened inside the tab, so every screen is told the height and keeps its own room.
+struct UnderMiniPlayer: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var player: Player
+    @State private var height: CGFloat = 0
+    let open: () -> Void
+
+    private var shown: Bool { player.current != nil || player.desktop != nil }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.miniPlayerHeight, shown ? height : 0)
+            .overlay(alignment: .bottom) {
+                ZStack {
+                    if shown {
+                        MiniPlayer(open: open)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .background {
+                                GeometryReader { geo in
+                                    Color.clear
+                                        .onAppear { height = geo.size.height }
+                                        .onChange(of: geo.size.height) { height = $0 }
+                                }
+                            }
+                            .transition(.opacity.combined(with: .offset(y: 12)))
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: shown)
+            }
+    }
+}
+
+/// the last row of a screen stops above the mini player
+struct MiniPlayerRoom: ViewModifier {
+    @Environment(\.miniPlayerHeight) private var height
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: height) }
+    }
+}
+
+struct SheetLook: ViewModifier {
+    @Environment(\.dress) private var dress
+
+    func body(content: Content) -> some View {
+        content.tint(Theme.accent).environment(\.miniPlayerHeight, 0)
     }
 }
 

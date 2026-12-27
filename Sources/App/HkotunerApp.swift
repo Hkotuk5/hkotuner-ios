@@ -95,8 +95,8 @@ struct HkotunerApp: App {
 }
 
 enum Theme {
-    /// the chosen accent, from the environment (`.tint` / `.accentColor` at the root)
-    static var accent: Color { Color.accentColor }
+    /// the chosen accent; `Color.accentColor` would be the app's amber inside a sheet
+    static var accent: Color { color(accentHex) }
 
     /// the accent being shown, set at the root before the views are drawn
     private(set) static var accentHex: UInt32 = 0xf0a640

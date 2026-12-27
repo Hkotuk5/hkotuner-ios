@@ -79,7 +79,7 @@ struct LibraryView: View {
                 }
                 .padding(.vertical, 12)
             }
-            .background(ScreenBackground())
+            .screenBackground()
             .navigationTitle("Медиатека")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -103,9 +103,9 @@ struct LibraryView: View {
                 Text("YouTube, YouTube Music, Spotify или ссылка hkotuner")
             }
             .sheet(item: Binding(get: { linkToOpen.map(LinkBox.init) }, set: { linkToOpen = $0?.text })) { box in
-                LinkImportView(link: box.text)
+                LinkImportView(link: box.text).sheetLook()
             }
-            .sheet(item: $incoming) { IncomingPlaylistView(shared: $0) }
+            .sheet(item: $incoming) { IncomingPlaylistView(shared: $0).sheetLook() }
             .fileImporter(isPresented: $importingFile, allowedContentTypes: [.hkPlaylist, .json, .data], allowsMultipleSelection: false) { result in
                 guard case .success(let urls) = result, let url = urls.first else { return }
                 let scoped = url.startAccessingSecurityScopedResource()

@@ -88,6 +88,28 @@ final class ScreenTests: XCTestCase {
             try sheet("6-theme-\(id)")
         }
 
+        // a list opened inside a tab, at its end; then the player as the sheet it is in the app
+        for id in ["ink", "mint"] {
+            try wear(id)
+            try await shoot(TabView {
+                NavigationStack(path: .constant([1])) {
+                    Color.clear.navigationDestination(for: Int.self) { _ in LikedView() }
+                }
+                .modifier(UnderMiniPlayer {})
+                .tabItem { Label("Медиатека", systemImage: "square.stack.fill") }
+            }, Self.small, wait: 1.5) { window in
+                let list = try XCTUnwrap(self.find(UICollectionView.self, in: window))
+                let bar = try XCTUnwrap(self.find(UITabBar.self, in: window))
+                XCTAssertGreaterThan(list.adjustedContentInset.bottom, bar.bounds.height + 40, "the mini player covers the last song")
+                list.contentOffset.y = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
+            }
+            try await shoot(Color.clear.sheet(isPresented: .constant(true)) { NowPlayingView().sheetLook() }, wait: 1.5)
+            try await shoot(Color.clear.sheet(isPresented: .constant(true)) {
+                NavigationStack { EqualizerView() }.sheetLook()
+            }, wait: 1.5)
+        }
+        try sheet("9-over-the-tabs")
+
         try wear("vinyl")
         try await shoot(RootView(), Self.small, wait: 2.4)
         try await shoot(NowPlayingView(), Self.small)
@@ -176,7 +198,8 @@ final class ScreenTests: XCTestCase {
     private func wear(_ id: String) throws { try XCTUnwrap(ReadyLook.all.first { $0.id == id }).wear() }
 
     private func shoot<V: View>(_ view: V, _ size: CGSize = ScreenTests.phone, type: DynamicTypeSize = .large,
-                                bar: Bool = false, wait: Double = 0.7) async throws {
+                                bar: Bool = false, wait: Double = 0.7,
+                                then: ((UIWindow) throws -> Void)? = nil) async throws {
         let look = try XCTUnwrap(ReadyLook.current())
         Theme.show(look.accent)
         let accent = Theme.color(look.accent)
@@ -198,9 +221,17 @@ final class ScreenTests: XCTestCase {
         window.isHidden = false
         defer { window.isHidden = true }
         try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+        if let then {
+            try then(window)
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
         shots.append(UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         })
+    }
+
+    private func find<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
+        (view as? V) ?? view.subviews.lazy.compactMap { self.find(type, in: $0) }.first
     }
 
     private func sheet(_ name: String) throws {

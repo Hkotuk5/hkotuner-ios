@@ -317,6 +317,7 @@ struct WordFlow: Layout {
 
 /// The light the beats send out from behind the cover: each grows softer as it spreads.
 struct Halo: View {
+    @Environment(\.dress) private var dress
     let ages: [(age: Double, power: Double)]
     let side: CGFloat
     let radius: CGFloat

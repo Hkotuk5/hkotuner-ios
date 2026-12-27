@@ -21,7 +21,7 @@ struct ArtistView: View {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .background(ScreenBackground())
+        .screenBackground()
         .navigationTitle(page?.name ?? name)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

@@ -27,7 +27,7 @@ struct StatsView: View {
                 .padding(16)
             }
         }
-        .background(ScreenBackground())
+        .screenBackground()
         .navigationTitle("Статистика")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

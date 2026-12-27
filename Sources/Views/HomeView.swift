@@ -27,7 +27,7 @@ struct HomeView: View {
                 await feed.load(force: true)
                 await releases.load(library.library.artists)
             }
-            .background(ScreenBackground())
+            .screenBackground()
             .toolbar(.hidden, for: .navigationBar)
             .task {
                 await feed.load()

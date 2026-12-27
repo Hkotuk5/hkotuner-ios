@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 private struct WaveBackdrop: View {
+    @Environment(\.dress) private var dress
     @AppStorage("wave.animate") private var animate = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -27,7 +28,7 @@ private struct WaveBackdrop: View {
                         let power = max(0, 1 - abs(v - crest) * 5) + max(0, 1 - abs(v - rear) * 7) * 0.55
                         let alpha = playing ? min(1, 0.15 + power * 0.75) : 0.22
                         let dot = Path(ellipseIn: CGRect(x: x, y: y, width: 9, height: 9))
-                        context.fill(dot, with: .color(Color.accentColor.opacity(alpha)))
+                        context.fill(dot, with: .color(Theme.accent.opacity(alpha)))
                     }
                 }
             }

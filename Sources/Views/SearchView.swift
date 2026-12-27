@@ -92,7 +92,7 @@ struct SearchView: View {
                 }
             }
             .sheet(item: Binding(get: { linkImport.map(LinkText.init) }, set: { linkImport = $0?.text })) { link in
-                LinkImportView(link: link.text)
+                LinkImportView(link: link.text).sheetLook()
             }
         }
     }

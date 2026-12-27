@@ -99,9 +99,9 @@ struct TrackMenu: ViewModifier {
                     }
                 }
             }
-            .sheet(item: $offlineTrack) { OfflineSourceView(track: $0) }
+            .sheet(item: $offlineTrack) { OfflineSourceView(track: $0).sheetLook() }
             .sheet(isPresented: $picking) {
-                PlaylistPicker(tracks: [track])
+                PlaylistPicker(tracks: [track]).sheetLook()
             }
             .sheet(isPresented: $showArtist) {
                 NavigationStack {
@@ -110,6 +110,7 @@ struct TrackMenu: ViewModifier {
                             ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showArtist = false } }
                         }
                 }
+                .sheetLook()
             }
     }
 }
