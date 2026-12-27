@@ -237,7 +237,7 @@ struct SettingsView: View {
 
     private var webPlayerSection: some View {
         Section {
-            Picker("Когда играть через YouTube", selection: $webMode) {
+            Picker("Через YouTube", selection: $webMode) {
                 Text("Если YouTube отказал").tag("auto")
                 Text("Всегда").tag("always")
                 Text("Никогда").tag("off")
@@ -323,7 +323,7 @@ struct EqualizerView: View {
     var body: some View {
         List {
             Section {
-                Toggle("Эквалайзер", isOn: $audio.eqOn)
+                Toggle("Эквалайзер", isOn: $audio.eqOn).themedRows()
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(0..<10, id: \.self) { band in
                         EQBand(value: audio.gains[band], label: Self.label(AudioSettings.bands[band])) { audio.setGain(band, $0) }
@@ -386,7 +386,7 @@ struct EQBand: View {
                 let h = geo.size.height
                 let y = h / 2 - CGFloat(value / AudioSettings.gainMax) * (h / 2)
                 ZStack(alignment: .top) {
-                    Capsule().fill(Theme.surface).frame(width: 6)
+                    Capsule().fill(Theme.ink.opacity(0.18)).frame(width: 6)
                         .frame(maxWidth: .infinity)
                     Capsule()
                         .fill(Theme.accent)

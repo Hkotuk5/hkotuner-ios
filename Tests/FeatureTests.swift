@@ -81,6 +81,9 @@ final class BrowseTests: XCTestCase {
         XCTAssertEqual(shelves.count, 1)
         XCTAssertEqual(shelves.first?.cards.first?.id, "VLRDTMAK5uy_x")
         XCTAssertEqual(shelves.first?.tracks.first?.artist, "Artist A")
+        XCTAssertEqual(YTMusic.shelfTitle("Today\u{2019}s biggest hits"), "Главные хиты сегодня")
+        XCTAssertEqual(YTMusic.shelfTitle("Rainy day"), "Rainy day")
+        XCTAssertEqual(Bundle.main.preferredLocalizations.first, "ru")
     }
 
     func testLinks() {

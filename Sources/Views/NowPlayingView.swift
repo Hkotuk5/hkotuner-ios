@@ -370,16 +370,18 @@ struct NowPlayingView: View {
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
-            Button { if track.isYouTube { showArtist = true } } label: {
-                Text(track.artist)
-                    .font(big ? .body : .subheadline)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1)
+            // a disabled button would fade the name, so a song without a page gets plain text
+            if track.isYouTube {
+                Button { showArtist = true } label: { artistName(track, big: big) }.buttonStyle(.plain)
+            } else {
+                artistName(track, big: big)
             }
-            .buttonStyle(.plain)
-            .disabled(!track.isYouTube)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func artistName(_ track: Track, big: Bool) -> some View {
+        Text(track.artist).font(big ? .body : .subheadline).foregroundStyle(Theme.muted).lineLimit(1)
     }
 
     private func likeButton(_ track: Track) -> some View {
@@ -468,12 +470,12 @@ struct NowPlayingView: View {
                 }
                 Button("Когда закончится песня") { player.sleepAtTrackEnd() }
             } label: {
-                barItem(active: player.sleepAt != nil || player.sleepAfterTrack) { VStack { sleepLabel; Text("Таймер").font(.caption2) } }
+                barItem(active: player.sleepAt != nil || player.sleepAfterTrack) { barLabel("Таймер") { sleepLabel } }
             }
             .accessibilityLabel("Таймер сна")
             .disabled(player.desktop != nil)
             Button { showEqualizer = true } label: {
-                barItem(active: audio.eqOn) { VStack { Image(systemName: "slider.vertical.3"); Text("Эквалайзер").font(.caption2) } }
+                barItem(active: audio.eqOn) { barLabel("Эквалайзер") { Image(systemName: "slider.vertical.3") } }
             }
             .accessibilityLabel("Эквалайзер")
             paneButton(.queue, "list.bullet", "Очередь")
@@ -482,8 +484,17 @@ struct NowPlayingView: View {
         .font(.system(size: 18, weight: .medium))
         .foregroundStyle(Theme.ink)
         .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .padding(4)
         .background(Theme.surface.opacity(0.82), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    /// icons differ in height: a shared box keeps the names under them on one line
+    private func barLabel<Icon: View>(_ name: String, @ViewBuilder _ icon: () -> Icon) -> some View {
+        VStack(spacing: 3) {
+            icon().frame(height: 22)
+            Text(name).font(.caption2)
+        }
     }
 
     private func barItem<Content: View>(active: Bool, @ViewBuilder _ content: () -> Content) -> some View {
@@ -510,7 +521,7 @@ struct NowPlayingView: View {
         Button {
             show(pane == which ? .cover : which)
         } label: {
-            barItem(active: pane == which) { VStack { Image(systemName: icon); Text(label).font(.caption2) } }
+            barItem(active: pane == which) { barLabel(label) { Image(systemName: icon) } }
         }
         .accessibilityLabel(label)
     }
@@ -618,7 +629,7 @@ struct Scrubber: View {
     }
 }
 
-/// what plays next: drag to reorder, swipe to remove
+/// what plays next: hold and drag to reorder, swipe to remove
 struct QueuePane: View {
     @Environment(\.dress) private var dress
     @EnvironmentObject private var player: Player
@@ -651,9 +662,20 @@ struct QueuePane: View {
             }
             List {
                 ForEach(Array(player.upcoming.enumerated()), id: \.offset) { offset, track in
-                    TrackRow(track: track)
-                        .listRowBackground(Color.clear)
-                        .onTapGesture { player.jump(to: player.index + 1 + offset) }
+                    HStack(spacing: 14) {
+                        TrackRow(track: track)
+                        Image(systemName: "line.3.horizontal").foregroundStyle(Theme.muted).accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                    .onTapGesture { player.jump(to: player.index + 1 + offset) }
+                    .accessibilityAction(named: "Выше") {
+                        if offset > 0 { player.moveUpcoming(from: [offset], to: offset - 1) }
+                    }
+                    .accessibilityAction(named: "Ниже") {
+                        if offset + 1 < player.upcoming.count { player.moveUpcoming(from: [offset], to: offset + 2) }
+                    }
                 }
                 .onDelete { player.removeUpcoming(at: $0) }
                 .onMove { player.moveUpcoming(from: $0, to: $1) }
@@ -665,7 +687,6 @@ struct QueuePane: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .environment(\.editMode, .constant(.active))
         }
         .alert("Новый плейлист", isPresented: $naming) {
             TextField("Название", text: $name)

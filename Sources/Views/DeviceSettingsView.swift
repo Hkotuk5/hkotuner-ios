@@ -41,6 +41,7 @@ struct ListenerProfileSettings: View {
                 .buttonStyle(.borderless)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == sync.profile?.name)
         }
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .onAppear { name = sync.profile?.name ?? "" }
             .onChange(of: sync.profile?.name) { name = $0 ?? "" }
         PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {

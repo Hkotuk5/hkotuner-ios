@@ -34,7 +34,7 @@ struct SearchView: View {
         NavigationStack {
             List {
                 filters
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
@@ -144,12 +144,24 @@ struct SearchView: View {
                         .accessibilityAddTraits(provider == choice ? .isSelected : [])
                     }
                 }
+                .padding(.horizontal, 16)
             }
             if provider == .youtube {
-                Picker("Что искать", selection: $scope) {
-                    ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 20) {
+                        ForEach(Scope.allCases) { choice in
+                            Button { scope = choice } label: {
+                                Text(choice.rawValue).font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(scope == choice ? Theme.accent : Theme.muted)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(scope == choice ? .isSelected : [])
+                        }
+                    }
+                    .padding(.horizontal, 20)
                 }
-                .pickerStyle(.menu)
             }
         }
     }

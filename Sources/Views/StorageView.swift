@@ -15,9 +15,10 @@ struct StorageView: View {
             if let inventory {
                 ForEach(StorageGroup.allCases) { group in
                     let items = inventory.items[group] ?? []
+                    let bytes: Int64 = items.reduce(0) { $0 + $1.bytes }
                     Section {
-                        LabeledContent("Занято", value: ByteCountFormatter.string(
-                            fromByteCount: items.reduce(0) { $0 + $1.bytes }, countStyle: .file))
+                        LabeledContent("Занято", value: bytes == 0
+                            ? "0 Б" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
                         if group == .songs {
                             Button("Сжать скачанные песни…") { chooseCompression = true }
                                 .disabled(items.isEmpty || downloads.compressing || !downloads.running.isEmpty)

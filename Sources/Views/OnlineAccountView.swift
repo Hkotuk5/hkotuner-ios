@@ -33,6 +33,17 @@ struct OnlineAccountView: View {
                 }
                 NavigationLink("Почта для восстановления") { TunerAccountView() }
             } else {
+                if startScreen {
+                    Section {
+                        VStack(spacing: 14) {
+                            CatView(cat: ReadyLook.cat(), size: 96)
+                            Text("С аккаунтом медиатека одна на телефоне и компьютере.")
+                                .font(.subheadline).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .listRowBackground(Color.clear)
+                }
                 NavigationLink("Войти или зарегистрироваться") { TunerAccountView() }
                 Section {
                     Button("Продолжить без входа") {

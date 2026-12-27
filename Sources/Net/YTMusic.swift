@@ -434,6 +434,25 @@ enum YTMusic {
                          thumbnail: thumbnail, tracks: tracks, more: nil)
     }
 
+    /// The page is asked for in English, or artist names come translated and lyrics
+    /// are not found; the usual shelf titles are put into Russian here.
+    private static let shelfTitles = [
+        "quick picks": "Быстрый выбор", "listen again": "Послушать снова", "mixed for you": "Миксы для тебя",
+        "today's biggest hits": "Главные хиты сегодня", "trending songs for you": "Сейчас в тренде",
+        "new & trending songs": "Новое и популярное", "trending": "В тренде", "charts": "Чарты",
+        "new releases": "Новинки", "recommended music videos": "Клипы для тебя",
+        "music videos for you": "Клипы для тебя", "albums for you": "Альбомы для тебя",
+        "recommended albums": "Альбомы для тебя", "recommended radios": "Радио для тебя",
+        "forgotten favorites": "Забытые любимые", "covers and remixes": "Каверы и ремиксы",
+        "live performances": "Живые выступления", "long listens": "Долгие миксы",
+        "from the community": "От слушателей", "from your library": "Из твоей медиатеки",
+        "featured playlists for you": "Плейлисты для тебя",
+    ]
+
+    static func shelfTitle(_ title: String) -> String {
+        shelfTitles[title.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")] ?? title
+    }
+
     static func parseHome(_ root: Any) -> [HomeShelf] {
         var out: [HomeShelf] = []
         for shelf in JSONTree.collect(root, key: "musicCarouselShelfRenderer") {
@@ -456,7 +475,7 @@ enum YTMusic {
                 }
             }
             if !tracks.isEmpty || !cards.isEmpty {
-                out.append(HomeShelf(id: "\(out.count)-\(title)", title: title, tracks: tracks, cards: cards))
+                out.append(HomeShelf(id: "\(out.count)-\(title)", title: shelfTitle(title), tracks: tracks, cards: cards))
             }
         }
         return out

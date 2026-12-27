@@ -245,6 +245,8 @@ struct TrackListView: View {
         .listStyle(.plain)
         .screenBackground()
         .navigationTitle(title)
+        // the header already shows the name in full
+        .navigationBarTitleDisplayMode(header == nil ? .automatic : .inline)
         .toolbar {
             if onMove != nil && !tracks.isEmpty { EditButton() }
         }
