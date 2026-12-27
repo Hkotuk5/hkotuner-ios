@@ -170,7 +170,7 @@ struct CardShelf: View {
     var body: some View {
         if !cards.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(title: title)
+                if !title.isEmpty { SectionTitle(title: title) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(cards) { card in

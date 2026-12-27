@@ -9,7 +9,7 @@ enum HomeSection: String, CaseIterable, Identifiable {
         switch self {
         case .wave: return "Моя волна"
         case .smart: return "Умные подборки"
-        case .releases: return "Новое у ваших исполнителей"
+        case .releases: return "Новое у твоих исполнителей"
         case .recent: return "Недавно слушали"
         case .liked: return "Любимые"
         case .feed: return "Подборки YouTube Music"
@@ -38,7 +38,7 @@ struct HomeOrderSettings: View {
                         saved = order.map(\.rawValue).joined(separator: ",")
                     }
             } footer: {
-                Text("Нажмите «Править» и перетащите блоки в нужном порядке.")
+                Text("Нажми «Править» и перетащи блоки в нужном порядке.")
             }
             Button("Вернуть исходный порядок") { saved = "" }.disabled(saved.isEmpty)
             }

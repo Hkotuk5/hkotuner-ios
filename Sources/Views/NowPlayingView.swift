@@ -25,6 +25,8 @@ struct NowPlayingView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
 
+    init(pane: Pane = .cover) { _pane = State(initialValue: pane) }
+
     private struct Wanted: Equatable { let id: String?; let shown: Bool; let own: Int }
 
     var body: some View {

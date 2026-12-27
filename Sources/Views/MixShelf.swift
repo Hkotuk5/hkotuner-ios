@@ -42,6 +42,7 @@ struct MixShelf: View {
                 }
             }
         }
+        .padding(.bottom, cards.isEmpty ? 0 : 20)
         .onAppear { refresh(library.library, sync.remoteListening) }
         .onChange(of: library.library.liked) { _ in refresh(library.library, sync.remoteListening) }
         .onChange(of: library.library.playlists) { _ in refresh(library.library, sync.remoteListening) }

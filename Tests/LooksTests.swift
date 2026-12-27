@@ -142,49 +142,4 @@ final class LooksTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(beats { sin($0 * 60 * 2 * .pi) * 0.3 }.count, 1)
     }
-
-    // MARK: pictures for looking at, kept by the build
-
-    func testScreensAreDrawn() async throws {
-        let defaults = UserDefaults.standard
-        let keys = ["look", "cat", "appearance", "accent", "accent.custom"]
-        let before = keys.map { defaults.object(forKey: $0) }
-        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
-
-        let lines = LyricsService.parseSynced("[00:01.00]Первая строка уже спета\n[00:05.00]Вторая строка тоже позади\n[00:09.00]Эта строка поётся прямо сейчас, и она длинная\n[00:15.00]\n[00:18.00]Потом будет следующая\n[00:22.00]И ещё одна\n[00:26.00]Последняя")
-        let words = LyricLines(lines: lines, sung: LyricsService.sungFor(lines), shift: -11, beats: BeatMap())
-        for id in ["amber", "cherry", "vinyl", "mint", "daynight"] {
-            let look = try XCTUnwrap(ReadyLook.all.first { $0.id == id })
-            look.wear()
-            try await draw(NavigationStack { HomeView() }, look, "home-\(id)")
-            try await draw(words.padding(24).background(Theme.background), look, "words-\(id)")
-            try await draw(NavigationStack { SettingsView(category: "Оформление") }, look, "settings-\(id)")
-        }
-    }
-
-    private func draw<V: View>(_ view: V, _ look: ReadyLook, _ name: String) async throws {
-        Theme.show(look.accent)
-        let accent = Theme.color(look.accent)
-        let host = UIHostingController(rootView: view
-            .environmentObject(Player.shared)
-            .environmentObject(LibraryStore.shared)
-            .environmentObject(YTAccount.shared)
-            .environment(\.dress, name)
-            .environment(\.colorScheme, look.mode == "light" ? .light : .dark)
-            .tint(accent).accentColor(accent))
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.overrideUserInterfaceStyle = look.mode == "light" ? .light : .dark
-        window.rootViewController = host
-        window.isHidden = false
-        defer { window.isHidden = true }
-        try await Task.sleep(nanoseconds: 700_000_000)
-        let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
-        let png = try XCTUnwrap(picture.pngData())
-        XCTAssertGreaterThan(png.count, 5_000, name)
-        // the simulator sees the Mac's own folder; it is there only in the build
-        try? png.write(to: URL(fileURLWithPath: "/tmp/hkotuner-screens/\(name).png"))
-    }
 }

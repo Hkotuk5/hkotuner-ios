@@ -41,12 +41,14 @@ struct HomeView: View {
         case .wave:
             WaveCard().padding(.horizontal, 16)
         case .smart:
-            MixShelf()
-            SmartRow()
+            VStack(alignment: .leading, spacing: 0) {
+                MixShelf()
+                SmartRow()
+            }
         case .releases:
             if !releases.items.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionTitle(title: "Новое у ваших исполнителей")
+                    SectionTitle(title: "Новое у твоих исполнителей")
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(releases.items) { release in

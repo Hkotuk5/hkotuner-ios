@@ -88,7 +88,7 @@ struct ArtistView: View {
                 Button {
                     library.toggleFollow(FollowedArtist(id: page.id, name: page.name, thumbnail: page.thumbnail))
                 } label: {
-                    Label(followed ? "Вы подписаны" : "Подписаться", systemImage: followed ? "checkmark" : "plus")
+                    Label(followed ? "Подписка есть" : "Подписаться", systemImage: followed ? "checkmark" : "plus")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
