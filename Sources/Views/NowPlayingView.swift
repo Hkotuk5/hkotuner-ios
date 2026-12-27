@@ -202,6 +202,8 @@ struct NowPlayingView: View {
                 Text(desk.lyrics?.own == true ? "Твой текст" : "Другой текст").frame(minHeight: 44)
             }
         }
+        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .font(.footnote.weight(.semibold))
         .foregroundStyle(Theme.ink)
         .buttonStyle(.plain)

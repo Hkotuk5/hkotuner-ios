@@ -50,7 +50,7 @@ final class ScreenTests: XCTestCase {
             try await shoot(LibraryView())
             try await shoot(SearchView())
             try await shoot(LikedView(), bar: true)
-            try await shoot(PlaylistView(playlistId: try XCTUnwrap(library.library.playlists.first).id), bar: true)
+            try await shoot(PlaylistView(playlistId: try XCTUnwrap(library.library.playlists.first).id), bar: true, wait: 3)
             try sheet("2-tabs-\(id)")
 
             player.seek(to: 10.5)
