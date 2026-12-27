@@ -114,10 +114,10 @@ struct HomeView: View {
                 NavigationLink { HistoryView() } label: { shortcut("История", "clock.fill") }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 24)
+            .padding(.top, 24).padding(.bottom, 56)
         }
         // room for the glass shadow, which the scroll view cuts off
-        .padding(.vertical, -24)
+        .padding(.top, -24).padding(.bottom, -56)
         .buttonStyle(.plain)
     }
 
