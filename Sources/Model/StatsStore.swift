@@ -89,6 +89,8 @@ final class StatsStore: ObservableObject {
         }
     }
 
+    var played: [TrackStat] { Array(data.tracks.values) }
+
     var localListening: ListeningSummary { ListeningSummary(years: data.years ?? [:]) }
 
     func listen(_ track: Track, seconds: Double) {

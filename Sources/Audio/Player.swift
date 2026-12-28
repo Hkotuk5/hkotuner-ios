@@ -53,6 +53,8 @@ final class Player: ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var length: Double = 0
     @Published private(set) var isWave = false
+    /// the queued songs the wave chose itself
+    private var wavePicks: Set<String> = []
     @Published var repeatMode: Repeat = .off
     /// similar songs follow when the queue ends
     @Published var autoContinue = true
@@ -146,7 +148,7 @@ final class Player: ObservableObject {
                 Task { @MainActor in
                     guard let self, let item, item === self.stream.currentItem else { return }
                     self.message = "Воспроизведение прервалось"
-                    self.next()
+                    self.next(byHand: false)
                 }
             }
             .store(in: &bag)
@@ -247,33 +249,25 @@ final class Player: ObservableObject {
         prefetchNext()
     }
 
-    /// «Моя волна»: an endless radio from the songs you like and play
+    /// «Моя волна»: songs near the ones you chose yourself (WavePicker)
     func startWave() {
-        let seeds = (Array(library.library.liked.prefix(60)) + Array(library.library.history.prefix(40))).filter { $0.isYouTube }
+        let seeds = wavePicker.seeds()
         isWave = true
         autoContinue = true
         isLoading = true
         message = nil
         Task {
             do {
-                var seed = seeds.randomElement()
-                let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
-                let query = WaveTuning.query(genre)
-                if !query.isEmpty || seed == nil {
-                    let results = try await YTMusic.search(query.isEmpty ? "popular songs" : query + " songs", limit: 10)
-                    let hidden = Set(self.library.library.disliked.map(\.id))
-                    seed = results.filter { !hidden.contains($0.id) }.randomElement() ?? seed
-                }
-                guard let id = seed?.videoId else { throw HKError("Не нашлось, с чего начать волну") }
-                let radio = try await YTMusic.radio(videoId: id)
-                let fresh = self.waveBatch(radio, skipping: [], limit: 25)
+                let found = try await self.waveFound(from: seeds)
+                let fresh = self.waveBatch(found, after: [], limit: 25)
                 guard !fresh.isEmpty else { throw HKError("Волна пустая, попробуй ещё раз") }
                 if self.desktop != nil {
-                    self.startOnDesktop(Array(fresh.shuffled().prefix(24)))
+                    self.startOnDesktop(Array(fresh.prefix(24)))
                     self.isLoading = false
                     return
                 }
                 self.isWave = true
+                self.wavePicks = Set(fresh.map(\.id))
                 self.queue = fresh
                 self.index = 0
                 self.load()
@@ -282,6 +276,52 @@ final class Player: ObservableObject {
                 self.message = error.localizedDescription
             }
         }
+    }
+
+    private var wavePicker: WavePicker {
+        WavePicker(library: library.library, stats: StatsStore.shared.played, skips: waveSkips)
+    }
+
+    /// A chosen genre leads the wave by itself; mood and energy only add to the taste.
+    private func waveFound(from seeds: [Track]) async throws -> [Track] {
+        let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
+        let query = WaveTuning.query(genre)
+        var seeds = genre.isEmpty ? seeds : []
+        let wanted = seeds.isEmpty ? 3 : 1
+        if !query.isEmpty || seeds.isEmpty {
+            let hidden = Set(library.library.disliked.map(\.id))
+            do {
+                let results = try await YTMusic.search(query.isEmpty ? "popular songs" : query + " songs", limit: 10)
+                seeds += results.filter { !hidden.contains($0.id) }.shuffled().prefix(wanted)
+            } catch where !seeds.isEmpty {
+                try Task.checkCancellation()
+            }
+        }
+        guard !seeds.isEmpty else { throw HKError("Не нашлось, с чего начать волну") }
+        return WavePicker.agreed(try await WavePicker.radios(seeds))
+    }
+
+    private func waveBatch(_ found: [Track], after queue: [Track], limit: Int) -> [Track] {
+        let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
+        return wavePicker.batch(found, after: queue, limit: limit, familiar: WaveTuning.familiarCount(limit), own: genre.isEmpty)
+    }
+
+    /// a song left in its first seconds: the wave plays it less and turns away from its artist
+    private func noteSkip() {
+        guard let track = current, isPlaying, !isLoading, position >= 1,
+              position < (length > 0 ? min(length / 2, 30) : 30) else { return }
+        let now = Date().timeIntervalSince1970
+        var skips = waveSkips.filter { now - $0.value < 14 * 86_400 }
+        skips[track.id] = now
+        waveSkips = skips
+        guard isWave else { return }
+        let inARow = index > 0 && now - (skips[queue[index - 1].id] ?? 0) < 600
+        queue = WavePicker.afterSkip(queue, at: index, picks: wavePicks, inARow: inARow)
+    }
+
+    private var waveSkips: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: "wave.skips") as? [String: Double] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "wave.skips") }
     }
 
     // MARK: controls
@@ -330,8 +370,9 @@ final class Player: ObservableObject {
         updateNowPlaying()
     }
 
-    func next() {
+    func next(byHand: Bool = true) {
         if desktop != nil { sendToDesktop(.next); return }
+        if byHand { noteSkip() }
         if index + 1 < queue.count {
             index += 1
             load()
@@ -859,7 +900,7 @@ final class Player: ObservableObject {
                         try? FileManager.default.removeItem(at: AudioCache.cacheFile(id))
                     }
                     self.message = "«\(track.title)» не играет: \(reason)"
-                    self.next()
+                    self.next(byHand: false)
                 }
             }
     }
@@ -948,15 +989,29 @@ final class Player: ObservableObject {
 
     /// more songs like the last YouTube one in the queue
     private func extend() async {
-        guard !extending, let seed = queue.last(where: { $0.isYouTube })?.videoId else { return }
+        guard !extending, let seed = queue.last(where: \.isYouTube) else { return }
         extending = true
         defer { extending = false }
         do {
-            let radio = try await YTMusic.radio(videoId: seed)
-            guard !Task.isCancelled, desktop == nil else { return }
-            let skip = Set(queue.map(\.id))
-            let fresh = isWave ? waveBatch(radio, skipping: skip, limit: 20) : filterForRadio(radio, skipping: skip)
-            queue.append(contentsOf: fresh.prefix(20))
+            let fresh: [Track]
+            if isWave {
+                let picker = wavePicker
+                var seeds = picker.seeds()
+                // the wave follows what is being listened to now
+                if let track = queue.prefix(index).suffix(5).last(where: { $0.isYouTube && picker.isLoved($0) && !picker.isSkipped($0) }) {
+                    seeds.removeAll { WavePicker.lead($0.artist) == WavePicker.lead(track.artist) }
+                    seeds = [track] + seeds.prefix(WavePicker.seedCount - 1)
+                }
+                let found = try await waveFound(from: seeds)
+                guard !Task.isCancelled, desktop == nil, isWave else { return }
+                fresh = waveBatch(found, after: queue, limit: 20)
+                wavePicks.formUnion(fresh.map(\.id))
+            } else {
+                let radio = try await YTMusic.radio(videoId: seed.videoId ?? "")
+                guard !Task.isCancelled, desktop == nil else { return }
+                fresh = Array(filterForRadio(radio, skipping: Set(queue.map(\.id))).prefix(20))
+            }
+            queue.append(contentsOf: fresh)
             prefetchNext()
         } catch {
             // a skipped song cancels the search for similar ones; that is not a failure
@@ -965,24 +1020,11 @@ final class Player: ObservableObject {
         }
     }
 
-    private func waveBatch(_ radio: [Track], skipping: Set<String>, limit: Int) -> [Track] {
-        let known = (library.library.liked + library.library.history).filter { $0.isYouTube }
-        let knownIDs = Set(known.map(\.id))
-        let genre = UserDefaults.standard.string(forKey: "wave.genre") ?? ""
-        let candidates = filterForRadio(genre.isEmpty ? radio + known : radio, skipping: skipping)
-        let familiar = candidates.filter { knownIDs.contains($0.id) }.shuffled()
-        let discoveries = candidates.filter { !knownIDs.contains($0.id) }.shuffled()
-        let target = WaveTuning.familiarCount(limit)
-        let count = min(familiar.count, max(target, limit - discoveries.count))
-        return (Array(familiar.prefix(count)) + Array(discoveries.prefix(limit - count))).shuffled()
-    }
-
     private func filterForRadio(_ tracks: [Track], skipping: Set<String>) -> [Track] {
         let hidden = Set(library.library.disliked.map(\.id))
-        let recent = Set(library.library.history.prefix(isWave ? 30 : 0).map(\.id))
         var seen = skipping
         var out: [Track] = []
-        for t in tracks where !hidden.contains(t.id) && !recent.contains(t.id) && !seen.contains(t.id) {
+        for t in tracks where !hidden.contains(t.id) && !seen.contains(t.id) {
             seen.insert(t.id)
             out.append(t)
         }
@@ -1000,7 +1042,7 @@ final class Player: ObservableObject {
             seek(to: 0)
             resume()
         } else {
-            next()
+            next(byHand: false)
         }
     }
 
