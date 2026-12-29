@@ -60,6 +60,8 @@ struct LyricLines: View {
                 ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in
                     LyricRow(line: line, sung: i < sung.count ? sung[i] : 1, shift: shift, beats: beats, player: player,
                              distance: i - (now ?? -1), playing: playing, place: i == now && !playing ? player.position : 0)
+                        // the ink and its light ride with the letters, not ahead of them
+                        .geometryGroup()
                         .offset(y: rest)
                         .animation(opened && !reduceMotion ? .spring(response: 0.6, dampingFraction: 0.82).delay(delay(i)) : nil, value: middle)
                         .background {
