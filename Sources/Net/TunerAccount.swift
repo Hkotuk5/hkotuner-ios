@@ -1,5 +1,5 @@
 import Foundation
-import Combine
+import Observation
 import Security
 
 private final class AccountTransport: NSObject, URLSessionTaskDelegate {
@@ -12,7 +12,8 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
 }
 
 @MainActor
-final class TunerAccount: ObservableObject {
+@Observable
+final class TunerAccount {
     struct Session: Codable {
         let username: String
         let token: String
@@ -23,8 +24,8 @@ final class TunerAccount: ObservableObject {
     }
 
     static let shared = TunerAccount()
-    @Published private(set) var session: Session?
-    @Published private(set) var mail: MailStatus?
+    private(set) var session: Session?
+    private(set) var mail: MailStatus?
     private let network = URLSession(configuration: .ephemeral, delegate: AccountTransport(), delegateQueue: nil)
     private init() { reloadSession() }
 

@@ -123,13 +123,14 @@ enum YTAuth {
 /// What the screens know about the account: signed in or not, its name, and
 /// bringing its likes and playlists into the library.
 @MainActor
-final class YTAccount: ObservableObject {
+@Observable
+final class YTAccount {
     static let shared = YTAccount()
 
-    @Published private(set) var isSignedIn = YTAuth.isSignedIn
-    @Published private(set) var name: String? = UserDefaults.standard.string(forKey: "yt.accountName")
-    @Published private(set) var importing: String?
-    @Published var note: String?
+    private(set) var isSignedIn = YTAuth.isSignedIn
+    private(set) var name: String? = UserDefaults.standard.string(forKey: "yt.accountName")
+    private(set) var importing: String?
+    var note: String?
 
     var lastImport: Date? { UserDefaults.standard.object(forKey: "yt.lastImport") as? Date }
 

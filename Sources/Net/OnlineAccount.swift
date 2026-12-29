@@ -127,12 +127,6 @@ struct OnlineAccount: Codable, Equatable {
         }
     }
 
-    func playback(_ command: DesktopPlaybackRequest) async throws -> DesktopPlaybackReply {
-        let body = try JSONEncoder().encode(command)
-        let response = try await Self.send("playback", server: server, token: token, body: body)
-        return try JSONDecoder().decode(DesktopPlaybackReply.self, from: response)
-    }
-
     func signOut() async throws {
         _ = try await Self.send("logout", server: server, token: token, body: nil)
     }

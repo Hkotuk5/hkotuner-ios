@@ -239,10 +239,6 @@ final class AccountAndLyricsTests: XCTestCase {
         XCTAssertEqual(estimates[2], 1.6, accuracy: 0.001)
     }
 
-    func testHomeOrderAppendsMissingSectionsAndIgnoresUnknownItems() {
-        XCTAssertEqual(HomeSection.order("liked,unknown,liked,wave"), [.liked, .wave, .smart, .releases, .recent, .feed])
-    }
-
     func testVersions() {
         XCTAssertTrue(Updates.newer("0.10.0", than: "0.9.2"))
         XCTAssertFalse(Updates.newer("0.2.0", than: "0.2"))

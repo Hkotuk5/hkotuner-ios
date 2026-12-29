@@ -17,13 +17,18 @@ final class ScreenTests: XCTestCase {
         let defaults = UserDefaults.standard
         let keys = ["look", "cat", "appearance", "accent", "accent.custom", "recentSearches", "sync.continueAsGuest"]
         let before = keys.map { defaults.object(forKey: $0) }
-        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+        defer {
+            for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) }
+            Wardrobe.shared.reload()
+        }
 
+        let router = Router.shared
+        defer { router.paths = [:] }
         try wear("amber")
-        try await shoot(LibraryView())
-        try await shoot(NavigationStack { StatsView() })
-        try await shoot(NavigationStack { LikedView() })
-        try await shoot(OnlineAccountView(startScreen: true), bar: true)
+        try await shoot(LibraryPage(), bar: true)
+        try await shoot(StatsPage(), bar: true)
+        try await shoot(LikedPage(), bar: true)
+        try await shoot(StartPage())
         try sheet("1-empty")
 
         let tracks = try songs()
@@ -32,7 +37,7 @@ final class ScreenTests: XCTestCase {
             player.clearUpcoming()
             StatsStore.shared.reset()
             library.clearHistory()
-            library.library.playlists.forEach { library.deletePlaylist($0.id) }
+            library.playlists.forEach { library.deletePlaylist($0.id) }
             tracks.prefix(8).forEach { if library.isLiked($0) { library.toggleLike($0) } }
             try? FileManager.default.removeItem(at: LocalFiles.musicDir.appendingPathComponent(Self.sound))
         }
@@ -40,88 +45,80 @@ final class ScreenTests: XCTestCase {
         DeviceSync.shared.continueAsGuest()
         player.autoContinue = false
         player.play(tracks)
-        try await Task.sleep(nanoseconds: 1_500_000_000)
-        XCTAssertTrue(player.throughEngine, player.message ?? "")
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(player.kind, .file, player.message ?? "")
+        XCTAssertTrue(player.isPlaying)
         player.seek(to: 11.5)
+        let playlist = try XCTUnwrap(library.playlists.first).id
 
         for id in ["cherry", "mint"] {
             try wear(id)
-            try await shoot(RootView(), wait: 2.4)
-            try await shoot(LibraryView())
-            try await shoot(SearchView())
-            try await shoot(LikedView(), bar: true)
-            try await shoot(PlaylistView(playlistId: try XCTUnwrap(library.library.playlists.first).id), bar: true, wait: 3)
+            try await shoot(RootView(), wait: 2)
+            for tab in [Tab.search, .library, .home] {
+                router.select(tab)
+                if tab != .home { try await shoot(RootView(), wait: 1.2) }
+            }
+            try await shoot(LikedPage(), bar: true)
+            try await shoot(PlaylistPage(id: playlist), bar: true, wait: 1.5)
             try sheet("2-tabs-\(id)")
 
             player.seek(to: 10.5)
-            try await shoot(NowPlayingView())
-            try await shoot(NowPlayingView(pane: .lyrics), wait: 1.6)
-            try await shoot(NowPlayingView(pane: .queue))
+            try await shoot(PlayerScreen())
+            try await shoot(PlayerScreen(words: true), wait: 1.6)
+            try await shoot(PlayerScreen(queue: true))
             player.jump(to: 1)
-            try await Task.sleep(nanoseconds: 800_000_000)
-            try await shoot(NowPlayingView(pane: .lyrics), wait: 2.5)
+            try await Task.sleep(for: .seconds(0.8))
+            try await shoot(PlayerScreen(words: true), wait: 2.5)
             player.jump(to: 0)
-            try await Task.sleep(nanoseconds: 800_000_000)
+            try await Task.sleep(for: .seconds(0.8))
             try sheet("3-player-\(id)")
 
-            try await shoot(SettingsView(), bar: true)
-            try await shoot(SettingsView(category: "Звук и плеер"), bar: true)
-            try await shoot(EqualizerView(), bar: true)
-            try await shoot(SettingsView(category: "Профиль и аккаунты"), bar: true)
-            try await shoot(SettingsView(category: "Данные и приложение"), bar: true)
+            try await shoot(SettingsPage(), bar: true)
+            try await shoot(SoundPage(), bar: true)
+            try await shoot(EqualizerPage(), bar: true)
+            try await shoot(AccountPage(), bar: true)
+            try await shoot(BackupPage(), bar: true)
             try sheet("4-settings-\(id)")
 
-            try await shoot(StatsView(), bar: true)
-            try await shoot(WaveOptionsView(), bar: true)
-            try await shoot(StorageView(), bar: true)
-            try await shoot(TunerAccountView(), bar: true)
-            try await shoot(YearRecapView(), bar: true)
+            try await shoot(StatsPage(), bar: true)
+            try await shoot(WavePage(), bar: true)
+            try await shoot(StoragePage(), bar: true)
+            try await shoot(PlaylistPicker(tracks: [tracks[0]]))
+            try await shoot(AboutPage(), bar: true)
             try sheet("5-more-\(id)")
         }
 
         for id in ["daynight", "sakura", "ink"] {
             try wear(id)
-            try await shoot(HomeView())
-            try await shoot(NowPlayingView())
-            try await shoot(NowPlayingView(pane: .lyrics), wait: 1.6)
-            try await shoot(SettingsView(category: "Оформление"), bar: true)
+            try await shoot(RootView(), wait: 1.2)
+            try await shoot(PlayerScreen())
+            try await shoot(PlayerScreen(words: true), wait: 1.6)
+            try await shoot(LookPage(), bar: true)
             try sheet("6-theme-\(id)")
         }
 
-        // a list opened inside a tab, at its end; then the player as the sheet it is in the app
-        for id in ["ink", "mint"] {
-            try wear(id)
-            try await shoot(TabView {
-                NavigationStack(path: .constant([1])) {
-                    Color.clear.navigationDestination(for: Int.self) { _ in LikedView() }
-                }
-                .modifier(UnderMiniPlayer {})
-                .tabItem { Label("Медиатека", systemImage: "square.stack.fill") }
-            }, Self.small, wait: 1.5) { window in
-                let list = try XCTUnwrap(self.find(UICollectionView.self, in: window))
-                let bar = try XCTUnwrap(self.find(UITabBar.self, in: window))
-                XCTAssertGreaterThan(list.adjustedContentInset.bottom, bar.bounds.height + 40, "the mini player covers the last song")
-                list.contentOffset.y = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
-            }
-            try await shoot(Color.clear.sheet(isPresented: .constant(true)) { NowPlayingView().sheetLook() }, wait: 1.5)
-            try await shoot(Color.clear.sheet(isPresented: .constant(true)) {
-                NavigationStack { EqualizerView() }.sheetLook()
-            }, wait: 1.5)
-        }
-        try sheet("9-over-the-tabs")
-
+        // a list opened inside a tab, at its end: the last song stands above the mini player
         try wear("vinyl")
-        try await shoot(RootView(), Self.small, wait: 2.4)
-        try await shoot(NowPlayingView(), Self.small)
-        try await shoot(NowPlayingView(pane: .lyrics), Self.small, wait: 1.6)
-        try await shoot(NowPlayingView(pane: .queue), Self.small)
-        try await shoot(LibraryView(), Self.small)
+        router.select(.library)
+        router.open(.liked)
+        try await shoot(RootView(), Self.small, wait: 1.5) { window in
+            let list = try XCTUnwrap(self.all(UICollectionView.self, in: window).last)
+            let bar = try XCTUnwrap(self.all(UITabBar.self, in: window).first)
+            XCTAssertGreaterThan(list.adjustedContentInset.bottom, bar.bounds.height + 40, "the mini player covers the last song")
+            list.contentOffset.y = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
+        }
+        router.paths = [:]
+        router.select(.home)
+        try await shoot(RootView(), Self.small, wait: 1.5)
+        try await shoot(PlayerScreen(), Self.small)
+        try await shoot(PlayerScreen(words: true), Self.small, wait: 1.6)
+        try await shoot(PlayerScreen(queue: true), Self.small)
         try sheet("7-small")
-        try await shoot(RootView(), type: .accessibility1, wait: 2.4)
-        try await shoot(NowPlayingView(), type: .accessibility1)
-        try await shoot(NowPlayingView(pane: .lyrics), type: .accessibility1, wait: 1.6)
-        try await shoot(LibraryView(), type: .accessibility1)
-        try await shoot(SettingsView(category: "Оформление"), type: .accessibility1, bar: true)
+        try await shoot(RootView(), type: .accessibility1, wait: 1.5)
+        try await shoot(PlayerScreen(), type: .accessibility1)
+        try await shoot(PlayerScreen(words: true), type: .accessibility1, wait: 1.6)
+        try await shoot(LibraryPage(), type: .accessibility1, bar: true)
+        try await shoot(LookPage(), type: .accessibility1, bar: true)
         try sheet("8-large-type")
     }
 
@@ -195,24 +192,14 @@ final class ScreenTests: XCTestCase {
 
     // MARK: drawing
 
-    private func wear(_ id: String) throws { try XCTUnwrap(ReadyLook.all.first { $0.id == id }).wear() }
+    private func wear(_ id: String) throws { Wardrobe.shared.wear(try XCTUnwrap(ReadyLook.all.first { $0.id == id })) }
 
     private func shoot<V: View>(_ view: V, _ size: CGSize = ScreenTests.phone, type: DynamicTypeSize = .large,
                                 bar: Bool = false, wait: Double = 0.7,
                                 then: ((UIWindow) throws -> Void)? = nil) async throws {
-        let look = try XCTUnwrap(ReadyLook.current())
-        Theme.show(look.accent)
-        let accent = Theme.color(look.accent)
-        let light = look.mode == "light"
+        let light = Wardrobe.shared.scheme == .light
         let page = bar ? AnyView(NavigationStack { view }) : AnyView(view)
-        let host = UIHostingController(rootView: page
-            .environmentObject(player)
-            .environmentObject(library)
-            .environmentObject(YTAccount.shared)
-            .environment(\.dress, "\(look.id) \(shots.count)")
-            .environment(\.colorScheme, light ? .light : .dark)
-            .environment(\.dynamicTypeSize, type)
-            .tint(accent).accentColor(accent))
+        let host = UIHostingController(rootView: page.dressed().environment(\.dynamicTypeSize, type))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size)
@@ -230,8 +217,8 @@ final class ScreenTests: XCTestCase {
         })
     }
 
-    private func find<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
-        (view as? V) ?? view.subviews.lazy.compactMap { self.find(type, in: $0) }.first
+    private func all<V: UIView>(_ type: V.Type, in view: UIView) -> [V] {
+        [view as? V].compactMap { $0 } + view.subviews.flatMap { all(type, in: $0) }
     }
 
     private func sheet(_ name: String) throws {

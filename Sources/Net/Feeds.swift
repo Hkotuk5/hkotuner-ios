@@ -3,12 +3,13 @@ import SwiftUI
 
 /// YouTube Music's start page; personal when signed in. Kept for half an hour.
 @MainActor
-final class HomeFeed: ObservableObject {
+@Observable
+final class HomeFeed {
     static let shared = HomeFeed()
 
-    @Published private(set) var shelves: [HomeShelf] = []
-    @Published private(set) var loading = false
-    @Published private(set) var error: String?
+    private(set) var shelves: [HomeShelf] = []
+    private(set) var loading = false
+    private(set) var error: String?
     private var loadedAt: Date?
 
     func load(force: Bool = false) async {
@@ -41,7 +42,8 @@ struct Release: Codable, Hashable, Identifiable {
 /// «Новое у ваших исполнителей»: singles and albums of this year and the last
 /// from the newest followed artists, as on the desktop (hk-app/src/releases.rs).
 @MainActor
-final class NewReleases: ObservableObject {
+@Observable
+final class NewReleases {
     static let shared = NewReleases()
     static let artistsAsked = 12
     static let perArtist = 2
@@ -54,8 +56,8 @@ final class NewReleases: ObservableObject {
         var items: [Release]
     }
 
-    @Published private(set) var items: [Release] = []
-    @Published private(set) var loading = false
+    private(set) var items: [Release] = []
+    private(set) var loading = false
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
@@ -113,13 +115,14 @@ final class NewReleases: ObservableObject {
 
 /// A newer .ipa on GitHub: checked once a day, shown in the settings.
 @MainActor
-final class Updates: ObservableObject {
+@Observable
+final class Updates {
     static let shared = Updates()
     static let api = URL(string: "https://api.github.com/repos/Hkotuk5/hkotuner-ios/releases/latest")!
 
-    @Published private(set) var latest: String? = UserDefaults.standard.string(forKey: "update.latest")
-    @Published private(set) var page: URL? = UserDefaults.standard.string(forKey: "update.page").flatMap(URL.init(string:))
-    @Published private(set) var checking = false
+    private(set) var latest: String? = UserDefaults.standard.string(forKey: "update.latest")
+    private(set) var page: URL? = UserDefaults.standard.string(forKey: "update.page").flatMap(URL.init(string:))
+    private(set) var checking = false
 
     static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 

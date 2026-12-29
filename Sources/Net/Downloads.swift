@@ -18,7 +18,8 @@ enum YouTubeDownloadBlock: LocalizedError {
 }
 
 @MainActor
-final class Downloads: ObservableObject {
+@Observable
+final class Downloads {
     static let shared = Downloads()
 
     struct Entry: Codable {
@@ -34,21 +35,29 @@ final class Downloads: ObservableObject {
         }
     }
 
-    @Published private(set) var entries: [Entry] = []
-    @Published private(set) var running: Set<String> = []
-    @Published private(set) var percentages: [String: Int] = [:]
+    private(set) var entries: [Entry] = []
+    private(set) var running: Set<String> = []
+    private(set) var percentages: [String: Int] = [:]
+    /// ids of the songs kept on the phone, so a row does not ask the disk
+    private(set) var saved: Set<String> = []
+
+    private func refreshSaved() {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: Self.folder.path)) ?? []
+        let plain = files.filter { $0.hasSuffix(".m4a") }.map { String($0.dropLast(4)) }.filter(Track.isVideoId)
+        saved = Set(entries.map(\.track.id)).union(plain.map { "yt:" + $0 })
+    }
 
     private func updateProgress(_ id: String, bytes: Int64, total: Int64) {
         guard running.contains(id), total > 0 else { return }
         let percent = min(99, Int(Double(bytes) / Double(total) * 100))
         if percentages[id] != percent { percentages[id] = percent }
     }
-    private var pendingPackages: [Int: URL] = [:]
-    private var waiters: [Int: CheckedContinuation<Void, Error>] = [:]
+    @ObservationIgnored private var pendingPackages: [Int: URL] = [:]
+    @ObservationIgnored private var waiters: [Int: CheckedContinuation<Void, Error>] = [:]
     private let delegate = AssetDelegate()
     nonisolated static let filesID = "uk.hkot.hkotuner.offline-files"
     private let fileDelegate = FileDelegate()
-    private lazy var fileSession: URLSession = {
+    @ObservationIgnored private lazy var fileSession: URLSession = {
         let config = URLSessionConfiguration.background(withIdentifier: Self.filesID)
         config.isDiscretionary = false
         config.sessionSendsLaunchEvents = true
@@ -57,17 +66,16 @@ final class Downloads: ObservableObject {
     private struct FileJob: Codable {
         let track: Track
         let format: String
-        var bitrate: Int?
     }
-    private var fileWaiters: [Int: CheckedContinuation<Void, Error>] = [:]
-    private var fileFinishing = 0
-    private var fileEventsEnded = false
-    private var fileEventsCompletion: (() -> Void)?
+    @ObservationIgnored private var fileWaiters: [Int: CheckedContinuation<Void, Error>] = [:]
+    @ObservationIgnored private var fileFinishing = 0
+    @ObservationIgnored private var fileEventsEnded = false
+    @ObservationIgnored private var fileEventsCompletion: (() -> Void)?
 
     nonisolated private static let folder = AudioCache.offlineDir
     private let manifest = folder.appendingPathComponent("downloads.json")
 
-    private lazy var session = AVAssetDownloadURLSession(
+    @ObservationIgnored private lazy var session = AVAssetDownloadURLSession(
         configuration: .background(withIdentifier: "uk.hkot.hkotuner.downloads"),
         assetDownloadDelegate: delegate, delegateQueue: .main
     )
@@ -79,6 +87,7 @@ final class Downloads: ObservableObject {
         }
         delegate.store = self
         fileDelegate.store = self
+        refreshSaved()
     }
 
     func restoreSession() {
@@ -237,7 +246,7 @@ final class Downloads: ObservableObject {
                 handoff = UIApplication.shared.beginBackgroundTask(withName: "Hand off offline audio") { endHandoff() }
                 if try await saveInForeground(remote, track: track) { return }
             }
-            let job = FileJob(track: track, format: remote.format ?? "m4a", bitrate: AudioQuality.offlineBitrate)
+            let job = FileJob(track: track, format: remote.format ?? "m4a")
             let metadata = try JSONEncoder().encode(job)
             let task = fileSession.downloadTask(with: remote.url)
             task.priority = URLSessionTask.highPriority
@@ -276,19 +285,14 @@ final class Downloads: ObservableObject {
         return true
     }
 
-    private func saveFile(_ source: URL, for track: Track, format: String, move: Bool, bitrate: Int = AudioQuality.offlineBitrate) async throws {
+    private func saveFile(_ source: URL, for track: Track, format: String, move: Bool) async throws {
         guard LocalFiles.extensions.contains(format) else { throw HKError("Этот формат аудио не поддерживается") }
-        let compact = await Task.detached(priority: .utility) { try? OfflineCompression.compact(source, bitrate: bitrate * 1000) }.value
-        defer { if let compact { try? FileManager.default.removeItem(at: compact) } }
-        try Task.checkCancellation()
-        let format = compact == nil ? format : "m4a"
         let digest = SHA256.hash(data: Data(track.id.utf8)).map { String(format: "%02x", $0) }.joined()
         let entry = Entry(track: track, path: "\(digest).\(format)", hls: false)
         if FileManager.default.fileExists(atPath: entry.url.path) {
             try FileManager.default.removeItem(at: entry.url)
         }
-        if let compact { try FileManager.default.moveItem(at: compact, to: entry.url) }
-        else if move { try FileManager.default.moveItem(at: source, to: entry.url) }
+        if move { try FileManager.default.moveItem(at: source, to: entry.url) }
         else { try FileManager.default.copyItem(at: source, to: entry.url) }
         do {
             let asset = AVURLAsset(url: entry.url)
@@ -307,53 +311,11 @@ final class Downloads: ObservableObject {
         }
     }
 
-    @Published private(set) var compressing = false
-    @Published private(set) var compressionStatus: String?
-
-    func compressStoredSongs(_ files: [URL], kbps: Int) async {
-        guard !compressing, running.isEmpty, [64, 128].contains(kbps) else { return }
-        compressing = true
-        defer { compressing = false }
-        var saved: Int64 = 0
-        var changed = 0
-        var skipped = 0
-        var failed = 0
-        for (index, file) in files.enumerated() {
-            compressionStatus = "Обработано \(index) из \(files.count)"
-            guard file.deletingLastPathComponent().standardizedFileURL.path == Self.folder.standardizedFileURL.path,
-                  LocalFiles.extensions.contains(file.pathExtension.lowercased()),
-                  let properties = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                  properties.isRegularFile == true, properties.isSymbolicLink != true else { skipped += 1; continue }
-            let indexed = entries.contains { !$0.hls && $0.url.standardizedFileURL == file.standardizedFileURL }
-            let legacy = file.pathExtension.lowercased() == "m4a" && Track.isVideoId(file.deletingPathExtension().lastPathComponent)
-            guard indexed || legacy else { skipped += 1; continue }
-            do {
-                let copy = try await Task.detached(priority: .utility) {
-                    try OfflineCompression.compact(file, bitrate: kbps * 1000)
-                }.value
-                guard let copy else { skipped += 1; continue }
-                defer { try? FileManager.default.removeItem(at: copy) }
-                let bytes = try OfflineCompression.install(copy, replacing: file) { target in
-                    let updated = self.entries.map { entry in
-                        !entry.hls && entry.url.standardizedFileURL == file.standardizedFileURL
-                            ? Entry(track: entry.track, path: target.lastPathComponent, hls: false) : entry
-                    }
-                    try self.save(updated)
-                }
-                if bytes > 0 { saved += bytes; changed += 1 } else { skipped += 1 }
-            } catch { failed += 1 }
-        }
-        let size = saved == 0 ? "0 Б" : ByteCountFormatter.string(fromByteCount: saved, countStyle: .file)
-        compressionStatus = "Освобождено \(size). Сжато: \(changed). Пропущено: \(skipped)."
-        if failed > 0 { compressionStatus? += " Ошибок: \(failed)." }
-    }
-
     func clearStoredSongs(_ files: [URL]) throws {
-        guard !compressing else { throw HKError("Дождись завершения сжатия.") }
         guard running.isEmpty else { throw HKError("Дождись завершения загрузок песен.") }
         let packages = Set(storagePackages.map(\.standardizedFileURL))
         let folder = Self.folder.standardizedFileURL.path
-        defer { objectWillChange.send() }
+        defer { refreshSaved() }
         for file in files {
             let audioFile = file.deletingLastPathComponent().standardizedFileURL.path == folder
                 && LocalFiles.extensions.contains(file.pathExtension.lowercased())
@@ -364,7 +326,6 @@ final class Downloads: ObservableObject {
     }
 
     func remove(_ track: Track) throws {
-        guard !compressing else { throw HKError("Дождись завершения сжатия.") }
         if let entry = entries.first(where: { $0.track.id == track.id }) {
             if FileManager.default.fileExists(atPath: entry.url.path) {
                 try FileManager.default.removeItem(at: entry.url)
@@ -373,13 +334,14 @@ final class Downloads: ObservableObject {
         }
         if let id = track.videoId, AudioCache.isOffline(id) {
             try FileManager.default.removeItem(at: AudioCache.offlineFile(id))
-            objectWillChange.send()
+            refreshSaved()
         }
     }
 
     private func save(_ updated: [Entry]) throws {
         try JSONEncoder().encode(updated).write(to: manifest, options: .atomic)
         entries = updated
+        refreshSaved()
     }
 
     private func downloadHLS(_ url: URL, track: Track) async throws {
@@ -453,7 +415,7 @@ final class Downloads: ObservableObject {
                     }
                     let waiter = store.fileWaiters.removeValue(forKey: downloadTask.taskIdentifier)
                     do {
-                        try await store.saveFile(staging, for: job.track, format: job.format, move: true, bitrate: job.bitrate ?? AudioQuality.offlineBitrate)
+                        try await store.saveFile(staging, for: job.track, format: job.format, move: true)
                         waiter?.resume()
                     } catch { waiter?.resume(throwing: error) }
                 }
