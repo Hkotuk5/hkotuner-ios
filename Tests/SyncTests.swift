@@ -1,4 +1,3 @@
-import Combine
 import XCTest
 @testable import hkotuner
 
@@ -9,8 +8,7 @@ final class SyncTests: XCTestCase {
         let store = LibraryStore(fileURL: file)
         defer { try? FileManager.default.removeItem(at: file) }
         var changes = 0
-        let subscription = store.sharedChanges.sink { _ in changes += 1 }
-        defer { subscription.cancel() }
+        store.onSharedChange = { changes += 1 }
 
         let song = Track.youtube(id: "aaaaaaaaaaa", title: "A", artist: "Artist")
         store.pushHistory(song)
