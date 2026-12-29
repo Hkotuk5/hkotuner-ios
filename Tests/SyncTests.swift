@@ -71,4 +71,71 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(combined.tracks[song.id]?.plays, 2)
         XCTAssertEqual(desktop.genres["band"], ["rock"])
     }
+
+    func testFollowedArtistsMergeAndAnOldServerCannotRemoveThem() throws {
+        func with(_ ids: [String]) -> SharedLibrary {
+            var library = SharedLibrary()
+            library.artists = ids.map { FollowedArtist(id: $0, name: $0, thumbnail: nil) }
+            return library
+        }
+        let old = try JSONDecoder().decode(SharedLibrary.self, from: Data(#"{"liked":[],"playlists":[]}"#.utf8))
+        XCTAssertNil(old.artists)
+        XCTAssertEqual(SharedLibrary.merge(base: old, local: with(["a"]), incoming: with(["b"])).artists?.map(\.id), ["a", "b"])
+        XCTAssertEqual(SharedLibrary.merge(base: with(["a", "b"]), local: with(["a", "b"]), incoming: with(["b"])).artists?.map(\.id), ["b"])
+        XCTAssertEqual(SharedLibrary.merge(base: with(["a"]), local: old, incoming: with(["a"])), with(["a"]))
+        XCTAssertTrue(with(["a"]).agrees(with: old))
+        XCTAssertFalse(with(["a"]).agrees(with: with(["b"])))
+        var library = Library()
+        library.artists = [FollowedArtist(id: "mine", name: "mine", thumbnail: nil)]
+        old.apply(to: &library)
+        XCTAssertEqual(library.artists.map(\.id), ["mine"])
+    }
+
+    private func remote(_ heard: [(id: String, last: UInt64)]) -> ListeningSummary {
+        var year = ListeningSummary.Year()
+        for (id, last) in heard {
+            var song = ListeningSummary.Song(Track.youtube(id: String(id.dropFirst(3)), title: id, artist: "Band"))
+            song.plays = 2
+            song.seconds = 60
+            song.last = last
+            year.tracks[id] = song
+        }
+        year.plays = UInt64(heard.count * 2)
+        year.seconds = Double(heard.count) * 60
+        return ListeningSummary(years: ["2026": year])
+    }
+
+    func testHistoryTakesTheSongsOfOtherDevicesByTheirTime() {
+        func track(_ id: String) -> Track { .youtube(id: String(repeating: id, count: 11), title: id, artist: "Band") }
+        var library = Library()
+        library.history = [track("n"), track("a"), track("s"), track("o")]
+        let here = [track("a").id: UInt64(90), track("o").id: 10]
+        let there = remote([(track("p").id, 50), (track("o").id, 95), ("local:file", 99)])
+        func ids(_ remote: ListeningSummary, _ playing: String?) -> [String] {
+            SharedHistory.merge(library, here: here, remote: remote, playing: playing, limit: 200).map { String($0.id.last!) }
+        }
+        XCTAssertEqual(ids(there, track("n").id), ["n", "o", "a", "p", "s"])
+        XCTAssertEqual(ids(ListeningSummary(), nil), ["n", "a", "s", "o"])
+        library.history = []
+        library.historySince = 60
+        XCTAssertEqual(ids(there, nil), ["o"])
+    }
+
+    @MainActor
+    func testStatisticsCountEveryDevice() {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("stats-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let stats = StatsStore(fileURL: file)
+        let song = Track.youtube(id: "aaaaaaaaaaa", title: "A", artist: "Band")
+        stats.listen(song, seconds: 40)
+        stats.countPlay(song)
+        var there = remote([(song.id, 5), ("yt:bbbbbbbbbbb", 6)])
+        there.days = [StatsStore.dayKey(Date()): 120]
+        stats.setRemote(there)
+        XCTAssertEqual(stats.topTracks().map(\.plays), [3, 2])
+        XCTAssertEqual(stats.seconds(lastDays: 1), 160)
+        XCTAssertEqual(stats.total.plays, 5)
+        XCTAssertEqual(stats.topArtists().first?.seconds, 160)
+        XCTAssertNotNil(stats.localListening.years.values.first?.tracks[song.id]?.last)
+    }
 }

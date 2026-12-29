@@ -14,6 +14,8 @@ struct SettingsList<Content: View>: View {
 }
 
 struct SettingsPage: View {
+    @State private var offline = Offline.shared
+
     var body: some View {
         SettingsList(title: "Настройки") {
             NavigationLink(value: Route.account) {
@@ -25,6 +27,11 @@ struct SettingsPage: View {
                     }
                 }
             }
+            Section {
+                Toggle(isOn: $offline.chosen) {
+                    Label { Text("Без сети") } icon: { Image(systemName: "wifi.slash").foregroundStyle(Theme.accent) }
+                }
+            } footer: { Text("Играет только то, что есть на телефоне, и трафик не тратится. Когда сеть пропадает, режим включается сам.") }
             Section {
                 row("Оформление", "paintpalette", .look)
                 row("Звук", "speaker.wave.2", .sound)
@@ -115,22 +122,6 @@ struct EqualizerPage: View {
     var body: some View {
         SettingsList(title: "Эквалайзер", mini: mini) {
             Section {
-                Toggle("Включён", isOn: $audio.eqOn)
-                HStack(spacing: 0) {
-                    ForEach(AudioSettings.bands.indices, id: \.self) { i in
-                        Band(hz: AudioSettings.bands[i], gain: audio.gains[i]) { audio.setGain(i, $0) }
-                    }
-                }
-                .frame(height: 230)
-                .padding(.vertical, 6)
-                .opacity(audio.eqOn ? 1 : 0.4)
-                .disabled(!audio.eqOn)
-            } footer: {
-                if Player.shared.current != nil && Player.shared.kind != .file {
-                    Text("Эта песня играет потоком: эквалайзер слышно только у скачанных и уже загруженных песен.")
-                }
-            }
-            Section("Готовые") {
                 ForEach(AudioSettings.presets, id: \.id) { preset in
                     Button { Haptic.select(); audio.choose(preset.id) } label: {
                         HStack {
@@ -142,9 +133,32 @@ struct EqualizerPage: View {
                     }
                     .accessibilityAddTraits(audio.preset == preset.id ? .isSelected : [])
                 }
+            } header: { Text("Готовые") } footer: {
+                if Player.shared.current != nil && Player.shared.kind != .file {
+                    Text("Эта песня играет потоком: эквалайзер слышно только у скачанных и уже загруженных песен.")
+                }
             }
         }
+        // the bands stand above the list: a finger on them moves a band, a finger on the list scrolls it
+        .safeAreaInset(edge: .top, spacing: 0) { bands }
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var bands: some View {
+        VStack(spacing: 14) {
+            Toggle("Включён", isOn: $audio.eqOn).font(.headline)
+            HStack(spacing: 0) {
+                ForEach(AudioSettings.bands.indices, id: \.self) { i in
+                    Band(hz: AudioSettings.bands[i], gain: audio.gains[i]) { audio.setGain(i, $0) }
+                }
+            }
+            .frame(height: 200)
+            .opacity(audio.eqOn ? 1 : 0.4)
+            .disabled(!audio.eqOn)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background { Theme.background }
     }
 
     private struct Band: View {

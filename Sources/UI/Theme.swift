@@ -52,6 +52,14 @@ final class Wardrobe {
 
 enum Theme {
     static var accent: Color { color(Wardrobe.shared.shownAccent) }
+    static func accent(towards other: UInt32, by part: Double) -> Color {
+        let own = Wardrobe.shared.shownAccent
+        let parts = [16, 8, 0].map { shift -> Double in
+            let a = Double((own >> UInt32(shift)) & 255), b = Double((other >> UInt32(shift)) & 255)
+            return (a + (b - a) * part) / 255
+        }
+        return Color(red: parts[0], green: parts[1], blue: parts[2])
+    }
     /// text and signs on the accent: black, or white where the accent is too dark for it
     static var onAccent: Color { light(Wardrobe.shared.shownAccent) > 0.179 ? .black : .white }
     static var background: Color { worn(0) ?? plainBackground }

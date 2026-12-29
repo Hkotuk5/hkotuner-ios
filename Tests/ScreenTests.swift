@@ -120,6 +120,21 @@ final class ScreenTests: XCTestCase {
         try await shoot(LibraryPage(), type: .accessibility1, bar: true)
         try await shoot(LookPage(), type: .accessibility1, bar: true)
         try sheet("8-large-type")
+
+        // the wave on a pause, without a network, and in a light look
+        try wear("amber")
+        player.pause()
+        try await shoot(RootView(), wait: 4)
+        Offline.shared.chosen = true
+        defer { Offline.shared.chosen = false }
+        try await shoot(RootView(), wait: 1.5)
+        router.select(.search)
+        try await shoot(RootView(), wait: 1.2)
+        router.select(.home)
+        Offline.shared.chosen = false
+        try await shoot(WavePage(), Self.small, bar: true)
+        try await shoot(EqualizerPage(), Self.small, bar: true)
+        try sheet("9-wave")
     }
 
     // MARK: something to show

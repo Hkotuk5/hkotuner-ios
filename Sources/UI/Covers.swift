@@ -25,7 +25,8 @@ enum Covers {
 
     static func load(_ url: URL, pixels: Int) async -> UIImage? {
         if let image = ready(url, pixels: pixels) { return image }
-        guard let (data, response) = try? await session.data(from: url),
+        guard let (data, response) = try? await session.data(for: URLRequest(url: url,
+                cachePolicy: UserDefaults.standard.bool(forKey: Offline.key) ? .returnCacheDataDontLoad : .returnCacheDataElseLoad)),
               (response as? HTTPURLResponse).map({ $0.statusCode == 200 }) ?? true,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let small = CGImageSourceCreateThumbnailAtIndex(source, 0, [

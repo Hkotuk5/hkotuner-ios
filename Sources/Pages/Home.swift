@@ -1,26 +1,42 @@
 import SwiftUI
 
 struct HomePage: View {
+    private struct Shown: Equatable {
+        let offline: Bool
+        let saved: Set<String>
+    }
+
+    /// what plays without a network
+    @State private var here: [Track] = []
+
     var body: some View {
-        let feed = HomeFeed.shared, releases = NewReleases.shared, library = LibraryStore.shared
+        let feed = HomeFeed.shared, releases = NewReleases.shared, library = LibraryStore.shared, offline = Offline.shared
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 32) {
-                HomeHeader().padding(.horizontal, 20)
-                WaveCard().padding(.horizontal, 16)
+                WaveHero()
                 MixShelf()
-                TrackShelf(title: "Недавно слушали", tracks: library.history)
-                CardShelf(title: "Новое у твоих исполнителей", cards: releases.items.map(\.shown))
-                ForEach(feed.shelves) { shelf in
-                    if !shelf.tracks.isEmpty { TrackShelf(title: shelf.title, tracks: shelf.tracks) }
-                    if !shelf.cards.isEmpty { CardShelf(title: shelf.title, cards: shelf.cards) }
-                }
-                if feed.shelves.isEmpty {
-                    if feed.loading {
-                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
-                    } else if let error = feed.error {
-                        VStack(spacing: 6) {
-                            EmptyNote(icon: "wifi.exclamationmark", title: "Подборки не загрузились", text: error)
-                            Button("Ещё раз") { Task { await feed.load(force: true) } }.font(.headline).frame(minHeight: 44)
+                if offline.on {
+                    if here.isEmpty {
+                        EmptyNote(icon: "arrow.down.circle", title: "На телефоне пока нет песен",
+                                  text: "Когда сеть появится, удерживай песню и нажми «Скачать».")
+                    } else {
+                        TrackShelf(title: "Есть на телефоне", tracks: here)
+                    }
+                } else {
+                    TrackShelf(title: "Недавно слушали", tracks: library.history)
+                    CardShelf(title: "Новое у твоих исполнителей", cards: releases.items.map(\.shown))
+                    ForEach(feed.shelves) { shelf in
+                        if !shelf.tracks.isEmpty { TrackShelf(title: shelf.title, tracks: shelf.tracks) }
+                        if !shelf.cards.isEmpty { CardShelf(title: shelf.title, cards: shelf.cards) }
+                    }
+                    if feed.shelves.isEmpty {
+                        if feed.loading {
+                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
+                        } else if let error = feed.error {
+                            VStack(spacing: 6) {
+                                EmptyNote(icon: "wifi.exclamationmark", title: "Подборки не загрузились", text: error)
+                                Button("Ещё раз") { Task { await feed.load(force: true) } }.font(.headline).frame(minHeight: 44)
+                            }
                         }
                     }
                 }
@@ -30,10 +46,12 @@ struct HomePage: View {
         .page("")
         .toolbar(.hidden, for: .navigationBar)
         .refreshable {
+            guard !offline.on else { return }
             await feed.load(force: true)
             await releases.load(library.artists)
         }
-        .task {
+        .task(id: Shown(offline: offline.on, saved: Downloads.shared.saved)) {
+            guard !offline.on else { here = offline.songs(in: library.library); return }
             await feed.load()
             await releases.load(library.artists)
         }
@@ -82,6 +100,7 @@ private struct HomeHeader: View {
     }
 
     private var today: String? {
+        if Offline.shared.on { return "Без сети: играет то, что есть на телефоне" }
         let seconds = StatsStore.shared.seconds(lastDays: 1)
         return seconds >= 60 ? "Сегодня \(listenedText(seconds)) музыки" : nil
     }
@@ -110,128 +129,153 @@ struct Avatar: View {
 
 // MARK: the wave
 
-/// a field of dots with two waves running through it
-private struct WaveDots: View {
-    let playing: Bool
-    @State private var visible = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var phase
+/// The top of the home page is the wave itself: water from edge to edge that
+/// moves with whatever plays. On a pause the cat sits in it.
+private struct WaveHero: View {
+    @AppStorage("wave.genre") private var genre = ""
+    @AppStorage("wave.mood") private var mood = 50.0
+    @AppStorage("wave.energy") private var energy = 50.0
 
-    var body: some View {
-        let moving = playing && visible && !reduceMotion && phase == .active
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { tick in
-            let time = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6) / 3 * .pi
-            Canvas { context, size in
-                let step: CGFloat = 13, cols = Int(size.width / step), rows = Int(size.height / step)
-                guard cols > 1, rows > 1 else { return }
-                // dots of one brightness are filled together
-                var shades = [Path](repeating: Path(), count: 9)
-                for col in 0..<cols {
-                    let a = Double(col) / Double(cols) * 5 + time
-                    let front = 0.46 + 0.21 * sin(a), back = 0.5 + 0.24 * cos(a + time)
-                    let x = (size.width - CGFloat(cols) * step) / 2 + CGFloat(col) * step + 2
-                    for row in 0..<rows {
-                        let v = (Double(row) + 0.5) / Double(rows)
-                        let power = max(0, 1 - abs(v - front) * 5) + max(0, 1 - abs(v - back) * 7) * 0.55
-                        let y = (size.height - CGFloat(rows) * step) / 2 + CGFloat(row) * step + 2
-                        shades[Int(min(1, power) * 8)].addEllipse(in: CGRect(x: x, y: y, width: 9, height: 9))
-                    }
-                }
-                for (i, path) in shades.enumerated() {
-                    context.fill(path, with: .color(Theme.accent.opacity(0.13 + Double(i) / 8 * (playing ? 0.77 : 0.35))))
-                }
-            }
-        }
-        .background(Color(white: 0.09))
-        .onAppear { visible = true }
-        .onDisappear { visible = false }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct WaveCard: View {
     var body: some View {
         let player = Player.shared
-        let on = player.isWave
-        Button {
-            Haptic.firm()
-            if on && player.current != nil { player.toggle() } else { player.startWave() }
-        } label: {
-            ZStack(alignment: .bottomLeading) {
-                WaveDots(playing: on && player.isPlaying)
-                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Моя волна").font(.largeTitle.weight(.heavy))
-                        Text(caption(player)).font(.subheadline.weight(.medium)).opacity(0.85)
+        let on = player.isWave && player.current != nil || player.isWave && player.isLoading
+        VStack(alignment: .leading, spacing: 0) {
+            HomeHeader().padding(.horizontal, 20)
+            Color.clear.frame(height: 236)
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Моя волна").font(.system(size: 38, weight: .heavy)).foregroundStyle(Theme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    NavigationLink(value: Route.wave) {
+                        HStack(spacing: 6) {
+                            Text(WaveTuning.words(genre: genre, mood: mood, energy: energy))
+                            Image(systemName: "slider.horizontal.3").font(.footnote.weight(.bold))
+                        }
+                        .font(.body.weight(.medium)).foregroundStyle(Theme.accent)
+                        .frame(minHeight: 44)
                     }
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    Spacer(minLength: 0)
-                    PlayGlyph(playing: on && player.isPlaying, loading: on && player.isLoading)
-                        .font(.title2.weight(.bold)).foregroundStyle(Theme.onAccent).tint(Theme.onAccent)
-                        .frame(width: 58, height: 58).background(Theme.accent, in: Circle())
+                    .buttonStyle(Press())
+                    .accessibilityHint("Настроить волну")
                 }
-                .foregroundStyle(.white)
-                .padding(18)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                Button { play(on) } label: {
+                    PlayGlyph(playing: on && player.isPlaying, loading: on && player.isLoading)
+                        .font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.onAccent).tint(Theme.onAccent)
+                        .frame(width: 76, height: 76).background(Theme.accent, in: Circle())
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel(on && player.isPlaying ? "Моя волна: пауза" : "Включить мою волну")
             }
-            .frame(height: 210)
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(.horizontal, 20)
         }
-        .buttonStyle(Press())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Моя волна")
-        .accessibilityValue(caption(player))
-        .accessibilityAddTraits(.isButton)
-        .overlay(alignment: .topTrailing) {
-            NavigationLink(value: Route.wave) {
-                Image(systemName: "slider.horizontal.3").font(.body.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle())
-            }
-            .buttonStyle(Press())
-            .padding(14)
-            .accessibilityLabel("Настроить волну")
+        .background(alignment: .top) {
+            WaterView(cat: (x: 0.5, y: 0.6, height: 0.5), quietTop: 0.32, fadeFrom: 0.76)
+                .frame(height: 400)
+                // under the status bar too
+                .offset(y: -68)
+                .contentShape(Rectangle())
+                .onTapGesture { play(on) }
         }
     }
 
-    private func caption(_ player: Player) -> String {
-        guard player.isWave else { return "Музыка под твой вкус" }
-        return player.isLoading ? "Подбираю…" : player.current?.title ?? "Музыка под твой вкус"
+    private func play(_ on: Bool) {
+        Haptic.firm()
+        let player = Player.shared
+        if on { player.toggle() } else { player.startWave() }
     }
 }
 
+/// The wave is set by a finger on the water: aside for the mood, up for the drive.
 struct WavePage: View {
     @AppStorage("wave.genre") private var genre = ""
     @AppStorage("wave.mode") private var mode = "balanced"
     @AppStorage("wave.mood") private var mood = 50.0
     @AppStorage("wave.energy") private var energy = 50.0
     @AppStorage("wave.discovery") private var discovery = -1.0
+    @State private var finger: CGPoint?
 
     var body: some View {
-        SettingsList(title: "Моя волна") {
-            Section {
-                Picker("Жанр", selection: $genre) {
-                    Text("Любой").tag("")
-                    ForEach(["Поп", "Рок", "Хип-хоп", "Электроника", "Джаз"], id: \.self) { Text($0).tag($0) }
-                }
-                slider("Настроение", "Грустно", "Весело", $mood)
-                slider("Энергия", "Спокойно", "Драйв", $energy)
-                slider("Открытия", "Знакомое", "Новое", Binding(
-                    get: { discovery >= 0 ? discovery : WaveTuning.legacy(mode) }, set: { discovery = $0 }))
+        VStack(alignment: .leading, spacing: 18) {
+            pad
+            genres
+            VStack(spacing: 2) {
+                Slider(value: Binding(get: { discovery >= 0 ? discovery : WaveTuning.legacy(mode) }, set: { discovery = $0 }), in: 0...100, step: 5)
+                    .accessibilityLabel("Новые песни")
+                HStack { Text("Знакомое"); Spacer(); Text("Новое") }.font(.subheadline).foregroundStyle(Theme.muted)
             }
+            .padding(.horizontal, 20)
             Button { Haptic.firm(); Player.shared.startWave() } label: {
-                Label("Запустить волну", systemImage: "play.fill").font(.headline)
+                Label(Player.shared.isWave ? "Собрать волну заново" : "Включить волну", systemImage: "play.fill").font(.headline)
+                    .foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, minHeight: 54)
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            Button("Сбросить", role: .destructive) { genre = ""; mood = 50; energy = 50; discovery = -1; mode = "balanced" }
+            .buttonStyle(Press())
+            .padding(.horizontal, 20)
+        }
+        .padding(.bottom, 12)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .page("Моя волна")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Сбросить") { genre = ""; mood = 50; energy = 50; discovery = -1; mode = "balanced" }
         }
     }
 
-    private func slider(_ title: String, _ low: String, _ high: String, _ value: Binding<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-            Slider(value: value, in: 0...100, step: 5).accessibilityLabel(title)
-            HStack { Text(low); Spacer(); Text(high) }.font(.caption).foregroundStyle(Theme.muted)
+    private var pad: some View {
+        GeometryReader { geo in
+            let spot = CGPoint(x: 28 + (geo.size.width - 56) * mood / 100, y: 44 + (geo.size.height - 88) * (1 - energy / 100))
+            ZStack {
+                WaterView(finger: finger)
+                VStack { Text("С драйвом"); Spacer(); Text("Спокойно") }.padding(.vertical, 8)
+                HStack { Text("Грустно"); Spacer(); Text("Весело") }.padding(.horizontal, 14)
+                Circle().fill(Theme.accent).frame(width: 44, height: 44)
+                    .overlay { Circle().strokeBorder(Theme.ink, lineWidth: 3) }
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                    .position(spot)
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                finger = drag.location
+                set(&mood, (drag.location.x - 28) / (geo.size.width - 56))
+                set(&energy, 1 - (drag.location.y - 44) / (geo.size.height - 88))
+            }.onEnded { _ in finger = nil })
         }
-        .padding(.vertical, 4)
+        .frame(minHeight: 180, maxHeight: .infinity)
+        .accessibilityRepresentation {
+            VStack {
+                Slider(value: $mood, in: 0...100, step: 5) { Text("Настроение: от грустного к весёлому") }
+                Slider(value: $energy, in: 0...100, step: 5) { Text("Энергия: от спокойного к драйву") }
+            }
+        }
+    }
+
+    private func set(_ value: inout Double, _ part: CGFloat) {
+        let next = (min(1, max(0, Double(part))) * 20).rounded() * 5
+        guard next != value else { return }
+        value = next
+        if next == 50 { Haptic.select() }
+    }
+
+    private var genres: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(["", "Поп", "Рок", "Хип-хоп", "Электроника", "Джаз"], id: \.self) { name in
+                    let on = genre == name
+                    Button { Haptic.select(); genre = name } label: {
+                        Text(name.isEmpty ? "Любой жанр" : name).font(.subheadline.weight(.semibold))
+                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                            .padding(.horizontal, 15).frame(minHeight: 44)
+                            .background(on ? Theme.accent : Theme.surface, in: Capsule())
+                    }
+                    .buttonStyle(Press())
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

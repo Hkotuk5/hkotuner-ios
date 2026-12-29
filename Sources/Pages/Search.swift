@@ -29,8 +29,14 @@ struct SearchPage: View {
 
     var body: some View {
         List {
-            places.listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0)).plainRow()
-            if let stream = Track.audioStream(from: query) {
+            if Offline.shared.on {
+                Label("Без сети: ищу среди своих песен", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Theme.muted).plainRow()
+            } else {
+                places.listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0)).plainRow()
+            }
+            if Offline.shared.on {
+                saved
+            } else if let stream = Track.audioStream(from: query) {
                 action("Включить аудиопоток", "play.circle.fill", stream.artist) { Player.shared.playSingle(stream) }
             } else if !query.isEmpty, LinkImport.kind(of: query) != nil {
                 action("Открыть плейлист по ссылке", "link", "YouTube, Spotify или hkotuner") { Router.shared.sheet = .link(query) }
@@ -151,7 +157,7 @@ struct SearchPage: View {
 
     private func submit(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, place != .saved else { return }
+        guard !text.isEmpty, place != .saved, !Offline.shared.on else { return }
         if let stream = Track.audioStream(from: text) { return Player.shared.playSingle(stream) }
         if LinkImport.kind(of: text) != nil { Router.shared.sheet = .link(text); return }
         let others = recent.filter { $0.caseInsensitiveCompare(text) != .orderedSame }

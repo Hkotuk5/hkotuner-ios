@@ -12,7 +12,7 @@ struct StatsPage: View {
             } else {
                 numbers(stats).plainRow()
                 week(stats).plainRow()
-                songs("Этот месяц", stats.topTracks(month: Date(), limit: 5))
+                songs("Этот год", stats.topTracks(year: Calendar.current.component(.year, from: Date()), limit: 5))
                 artists(stats.topArtists(6))
                 songs("Чаще всего", stats.topTracks(10).map { ($0.track, $0.plays) })
             }
@@ -26,9 +26,11 @@ struct StatsPage: View {
     }
 
     private func numbers(_ stats: StatsStore) -> some View {
-        Grid(horizontalSpacing: 20, verticalSpacing: 18) {
+        let total = stats.total
+        return Grid(horizontalSpacing: 20, verticalSpacing: 18) {
             GridRow { number("Сегодня", listenedText(stats.seconds(lastDays: 1))); number("За неделю", listenedText(stats.seconds(lastDays: 7))) }
             GridRow { number("За месяц", listenedText(stats.seconds(lastDays: 30))); number("Дней подряд", "\(stats.streak())") }
+            GridRow { number("Всего", listenedText(total.seconds)); number("Прослушиваний", "\(total.plays)") }
         }
         .padding(.vertical, 8)
     }

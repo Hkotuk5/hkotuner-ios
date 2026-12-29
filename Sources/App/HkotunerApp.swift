@@ -5,14 +5,14 @@ struct HkotunerApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var phase
 
-    init() { _ = AudioQuality.monitor }
+    init() { _ = Offline.shared }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .dressed()
                 .task { await start() }
-                .task(id: Activity(active: phase == .active, account: DeviceSync.shared.onlineUsername)) { await sync() }
+                .task(id: Activity(active: phase == .active, account: DeviceSync.shared.onlineUsername, offline: Offline.shared.on)) { await sync() }
                 .task(id: Wardrobe.shared.fromCover ? Player.shared.current?.thumbnailURL : nil) { await takeAccent() }
                 .onChange(of: phase) { changed(to: phase) }
         }
@@ -25,12 +25,15 @@ struct HkotunerApp: App {
     private struct Activity: Equatable {
         let active: Bool
         let account: String?
+        /// the network is back: what was heard without it goes to the account
+        let offline: Bool
     }
 
     private func start() async {
         let library = LibraryStore.shared, sync = DeviceSync.shared
         library.onSharedChange = { sync.onlineChanged() }
         StatsStore.shared.onChange = { sync.onlineChanged() }
+        Task.detached(priority: .userInitiated) { await EmbeddedAudioResolver.warm() }
         library.autoBackupIfDue()
         await ClientConfigStore.shared.refresh()
         await Updates.shared.checkIfDue()
@@ -38,7 +41,7 @@ struct HkotunerApp: App {
 
     private func sync() async {
         let sync = DeviceSync.shared
-        guard phase == .active, sync.onlineUsername != nil else { return }
+        guard phase == .active, !Offline.shared.on, sync.onlineUsername != nil else { return }
         sync.schedule()
         await sync.sync()
         await sync.followOnlineEvents()

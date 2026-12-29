@@ -222,14 +222,18 @@ final class Player {
         advance()
     }
 
+    private func canPlay(_ i: Int) -> Bool { Offline.shared.canPlay(queue[i]) }
+
     private func advance() {
-        if index + 1 < queue.count {
-            index += 1
+        if let i = queue.indices.dropFirst(index + 1).first(where: canPlay) {
+            index = i
             load()
-        } else if repeatMode == .all, !queue.isEmpty {
-            index = 0
+        } else if repeatMode == .all, let i = queue.indices.first(where: canPlay) {
+            index = i
             load()
-        } else if autoContinue, queue.contains(where: \.isYouTube) {
+        } else if Offline.shared.on, isWave {
+            startWave()
+        } else if autoContinue, !Offline.shared.on, queue.contains(where: \.isYouTube) {
             turn += 1
             let mine = turn
             output.pause()
@@ -252,11 +256,11 @@ final class Player {
     }
 
     func previous() {
-        if position > 3 || index == 0 {
-            seek(to: 0)
-        } else {
-            index -= 1
+        if position <= 3, let i = queue.indices.prefix(index).last(where: canPlay) {
+            index = i
             load()
+        } else {
+            seek(to: 0)
         }
     }
 
@@ -310,6 +314,17 @@ final class Player {
         guard let track = current else { return }
         output.stop()
         refreshKind()
+        guard canPlay(index) else {
+            if let i = queue.indices.dropFirst(index + 1).first(where: canPlay) {
+                index = i
+                return load()
+            }
+            isPlaying = false
+            isLoading = false
+            resumeAt = start
+            message = "Нет сети, а «\(track.title)» нет на телефоне"
+            return
+        }
         wanted = true
         address = nil
         resumeAt = nil
@@ -434,12 +449,13 @@ final class Player {
     }
 
     private func warmNext() {
-        guard kind != .none, !isLoading, length - position <= 60, index + 1 < queue.count, !pageFirst(for: queue[index + 1]) else { return loader.cool() }
-        loader.warm(queue[index + 1])
+        guard !Offline.shared.on, kind != .none, !isLoading, index + 1 < queue.count, !pageFirst(for: queue[index + 1]) else { return loader.cool() }
+        loader.warm(queue[index + 1], soon: length - position <= 60)
     }
 
     /// more songs like the ones in the queue; one search at a time
     private func extend() async {
+        if Offline.shared.on { return }
         if let extending { return await extending.value }
         guard let seed = queue.last(where: \.isYouTube)?.videoId else { return }
         let task = Task {
@@ -501,7 +517,7 @@ final class Player {
         sinceSave += passed
         if sinceSave >= 10 {
             sinceSave = 0
-            if !loader.isWarm { warmNext() }
+            warmNext()
             saveSession()
         }
     }

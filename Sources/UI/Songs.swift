@@ -12,12 +12,13 @@ struct SongRow: View {
     @State private var player = Player.shared
 
     private var isCurrent: Bool { player.current?.id == track.id }
+    private var away: Bool { !Offline.shared.canPlay(track) }
 
     var body: some View {
         Button {
             Haptic.tap()
-            if isCurrent { player.toggle() } else { play() }
-        } label: { label }
+            if isCurrent { player.toggle() } else if away { player.message = "Нет сети, а этой песни нет на телефоне" } else { play() }
+        } label: { label.opacity(away ? 0.4 : 1) }
         .buttonStyle(RowPress())
         .contextMenu { if menu { SongMenu(track: track) } }
         .swipeActions(edge: .leading) {

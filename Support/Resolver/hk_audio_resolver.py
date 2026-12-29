@@ -42,7 +42,7 @@ def https_url(address):
     return None
 
 
-def extract(address, *, flat=False):
+def extract(address, *, flat=False, skip=()):
     logger = ResolverLog()
     with tempfile.TemporaryDirectory(prefix="hkotuner-audio-") as scratch:
         settings = {
@@ -57,6 +57,7 @@ def extract(address, *, flat=False):
             "extractor_retries": 0,
             "js_runtimes": {},
             "remote_components": set(),
+            "extractor_args": {"youtube": {"skip": list(skip)}},
             # Metadata extraction must not try to launch FFmpeg.
             "ffmpeg_location": str(Path(scratch) / "missing-ffmpeg"),
         }
@@ -78,7 +79,16 @@ def resolve(address, *, download=False, quality=0):
         "youtube.com", "www.youtube.com", "music.youtube.com", "youtu.be", "soundcloud.com",
     }:
         raise ResolverError("unsupported_link")
-    info = extract(address)
+    # The plain file is what the app plays. Its address needs one request less than the playlist.
+    try:
+        return pick(extract(address, skip=("hls", "dash")), download=download, quality=quality)
+    except ResolverError as failure:
+        if str(failure) not in {"no_audio_format", "unavailable"}:
+            raise
+    return pick(extract(address), download=download, quality=quality)
+
+
+def pick(info, *, download, quality):
     formats = list(reversed(info.get("formats", [])))
     if download:
         # Prefer an AVFoundation-compatible file, then a downloadable HLS asset.
@@ -140,6 +150,11 @@ def request(raw):
                                quality=int(payload.get("quality", 0)))
         elif payload["operation"] == "search":
             response = {"tracks": search_soundcloud(payload["value"])}
+        elif payload["operation"] == "warm":
+            # The first song must not wait for the modules to load.
+            with YoutubeDL({"quiet": True, "logger": ResolverLog(), "cachedir": False}) as resolver:
+                resolver.get_info_extractor("Youtube")
+            response = {}
         else:
             response = {"error": "unsupported_operation"}
     except ResolverError as failure:

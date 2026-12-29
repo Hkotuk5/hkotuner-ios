@@ -28,6 +28,17 @@ struct BeatMap: Equatable {
         return out
     }
 
+    /// the beats heard since `start`; none when the song was moved back or far ahead
+    func beats(after start: Double, upTo end: Double) -> [Beat] {
+        guard end > start, end - start < 1 else { return [] }
+        var low = 0, high = beats.count
+        while low < high {
+            let middle = (low + high) / 2
+            if beats[middle].time <= start { low = middle + 1 } else { high = middle }
+        }
+        return Array(beats[low...].prefix { $0.time <= end })
+    }
+
     /// how far the beats push at `time`, 0…1: quickly out, slowly back
     func kick(at time: Double) -> Double {
         ages(at: time).map { beat in
@@ -108,5 +119,19 @@ struct BeatMap: Equatable {
             }
             self.usual = usual + (energy - usual) * usualK
         }
+    }
+}
+
+/// The wave and the big player show the same song: its file is read once.
+actor BeatReader {
+    static let shared = BeatReader()
+    private var last: (file: URL, reading: Task<BeatMap, Never>)?
+
+    func map(of file: URL) async -> BeatMap {
+        if let last, last.file == file { return await last.reading.value }
+        last?.reading.cancel()
+        let reading = Task.detached(priority: .utility) { BeatMap.read(file) }
+        last = (file, reading)
+        return await reading.value
     }
 }

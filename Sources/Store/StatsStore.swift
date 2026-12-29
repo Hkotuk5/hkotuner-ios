@@ -28,6 +28,9 @@ final class StatsStore {
     }
 
     private var data = Saved()
+    /// what the other devices heard, and its songs as this phone keeps them
+    private var remote = ListeningSummary()
+    private var remoteTracks: [String: TrackStat] = [:]
     @ObservationIgnored var onChange: (() -> Void)?
     private let fileURL: URL
     /// seconds heard and not yet counted into `data`: a playing song must not redraw the screens
@@ -87,6 +90,7 @@ final class StatsStore {
         year.plays += plays
         year.tracks[track.id, default: .init(track)].seconds += seconds
         year.tracks[track.id, default: .init(track)].plays += plays
+        if plays > 0 { year.tracks[track.id]?.last = UInt64(date.timeIntervalSince1970 * 1000) }
         if !artist.isEmpty {
             year.artists[artist, default: .init()].add(.init(plays: plays, seconds: seconds))
         }
@@ -103,9 +107,25 @@ final class StatsStore {
         }
     }
 
-    var played: [TrackStat] { Array(data.tracks.values) }
+    var played: [TrackStat] { Array(tracks.values) }
 
-    var localListening: ListeningSummary { ListeningSummary(years: data.years ?? [:]) }
+    var localListening: ListeningSummary {
+        var years = data.years ?? [:]
+        // plays counted before the years kept their time
+        for key in years.keys {
+            for (id, song) in years[key]?.tracks ?? [:] where song.last == nil {
+                guard let last = data.tracks[id]?.last, last > 0,
+                      Self.dayKey(Date(timeIntervalSince1970: last)).hasPrefix(key) else { continue }
+                years[key]?.tracks[id]?.last = UInt64(last * 1000)
+            }
+        }
+        return ListeningSummary(years: years, days: data.days)
+    }
+
+    /// when each song was last counted here, in milliseconds
+    var lastHeard: [String: UInt64] {
+        data.tracks.compactMapValues { $0.last > 0 ? UInt64($0.last * 1000) : nil }
+    }
 
     func listen(_ track: Track, seconds: Double) {
         guard seconds > 0 else { return }
@@ -180,13 +200,47 @@ final class StatsStore {
 
     // MARK: reading
 
-    var isEmpty: Bool { data.tracks.isEmpty }
+    /// what the account's other devices heard; the pages count it together with this phone
+    func setRemote(_ listening: ListeningSummary) {
+        guard remote != listening else { return }
+        remote = listening
+        remoteTracks = listening.songs.reduce(into: [:]) { all, item in
+            guard let track = item.value.track(item.key) else { return }
+            all[item.key] = TrackStat(track: track, plays: Int(clamping: item.value.plays), seconds: item.value.seconds,
+                                      last: Double(item.value.last ?? 0) / 1000)
+        }
+    }
+
+    /// the songs of all devices
+    private var tracks: [String: TrackStat] {
+        data.tracks.merging(remoteTracks) { here, there in
+            var both = here
+            both.plays += there.plays
+            both.seconds += there.seconds
+            both.last = max(here.last, there.last)
+            return both
+        }
+    }
+
+    private func heard(on day: Date) -> Double {
+        let key = Self.dayKey(day)
+        return (data.days[key] ?? 0) + (remote.days?[key] ?? 0)
+    }
+
+    var isEmpty: Bool { data.tracks.isEmpty && remoteTracks.isEmpty }
+
+    /// everything ever heard on all devices
+    var total: ListeningSummary.Count {
+        var all = ListeningSummary(years: data.years ?? [:]).total
+        all.add(remote.total)
+        return all
+    }
 
     /// listened seconds over the last `days` days, today included
     func seconds(lastDays days: Int, now: Date = Date()) -> Double {
         (0..<days).reduce(0) { sum, back in
             let day = Calendar.current.date(byAdding: .day, value: -back, to: now) ?? now
-            return sum + (data.days[Self.dayKey(day)] ?? 0)
+            return sum + heard(on: day)
         }
     }
 
@@ -194,7 +248,7 @@ final class StatsStore {
     func week(now: Date = Date()) -> [(day: Date, seconds: Double)] {
         (0..<7).reversed().map { back in
             let day = Calendar.current.date(byAdding: .day, value: -back, to: now) ?? now
-            return (day, data.days[Self.dayKey(day)] ?? 0)
+            return (day, heard(on: day))
         }
     }
 
@@ -202,10 +256,10 @@ final class StatsStore {
     func streak(now: Date = Date()) -> Int {
         var count = 0
         var day = now
-        if (data.days[Self.dayKey(day)] ?? 0) < 60 {
+        if heard(on: day) < 60 {
             day = Calendar.current.date(byAdding: .day, value: -1, to: day) ?? day
         }
-        while (data.days[Self.dayKey(day)] ?? 0) >= 60 {
+        while heard(on: day) >= 60 {
             count += 1
             day = Calendar.current.date(byAdding: .day, value: -1, to: day) ?? day
         }
@@ -213,32 +267,32 @@ final class StatsStore {
     }
 
     func topTracks(_ limit: Int = 10) -> [TrackStat] {
-        Array(data.tracks.values.filter { $0.plays > 0 }
+        Array(tracks.values.filter { $0.plays > 0 }
             .sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
             .prefix(limit))
     }
 
-    /// the month's most played songs, with their plays
-    func topTracks(month: Date, limit: Int = 10) -> [(track: Track, plays: Int)] {
-        let counts = data.months[Self.monthKey(month)] ?? [:]
-        let sorted = counts.sorted { $0.value > $1.value }.prefix(limit)
-        var out: [(track: Track, plays: Int)] = []
-        for (id, plays) in sorted {
-            if let stat = data.tracks[id] { out.append((stat.track, plays)) }
-        }
-        return out
+    /// the year's most played songs, with their plays
+    func topTracks(year: Int, limit: Int = 10) -> [(track: Track, plays: Int)] {
+        var all = data.years?[String(year)] ?? .init()
+        if let there = remote.years[String(year)] { all.add(there) }
+        let known = tracks
+        return all.tracks.filter { $0.value.plays > 0 }
+            .sorted { ($0.value.plays, $0.value.seconds) > ($1.value.plays, $1.value.seconds) }
+            .prefix(limit)
+            .compactMap { id, song in (known[id]?.track ?? song.track(id)).map { ($0, Int(clamping: song.plays)) } }
     }
 
     func topArtists(_ limit: Int = 8) -> [(name: String, seconds: Double)] {
         var by: [String: Double] = [:]
-        for stat in data.tracks.values {
+        for stat in tracks.values {
             let name = LyricsService.mainArtist(stat.track.artist)
             if !name.isEmpty { by[name, default: 0] += stat.seconds }
         }
         return by.sorted { $0.value > $1.value }.prefix(limit).map { (name: $0.key, seconds: $0.value) }
     }
 
-    func plays(_ track: Track) -> Int { data.tracks[track.id]?.plays ?? 0 }
+    func plays(_ track: Track) -> Int { tracks[track.id]?.plays ?? 0 }
 
     var totalSeconds: Double { data.days.values.reduce(0, +) }
 
@@ -246,7 +300,7 @@ final class StatsStore {
 
     /// heard most often
     func frequent(hidden: Set<String>) -> [Track] {
-        Array(data.tracks.values.filter { $0.plays >= 3 && !hidden.contains($0.track.id) }
+        Array(tracks.values.filter { $0.plays >= 3 && !hidden.contains($0.track.id) }
             .sorted { ($0.plays, $0.last) > ($1.plays, $1.last) }
             .prefix(50)).map(\.track)
     }
@@ -256,12 +310,13 @@ final class StatsStore {
         let cutoff = now.timeIntervalSince1970 - 30 * 86400
         var out: [Track] = []
         var seen = Set<String>()
+        let tracks = tracks
         for track in liked where !hidden.contains(track.id) {
-            let last = data.tracks[track.id]?.last ?? 0
+            let last = tracks[track.id]?.last ?? 0
             // only songs heard here before: a fresh phone has not "forgotten" anything
-            if data.tracks[track.id] != nil && last < cutoff && seen.insert(track.id).inserted { out.append(track) }
+            if tracks[track.id] != nil && last < cutoff && seen.insert(track.id).inserted { out.append(track) }
         }
-        for stat in data.tracks.values.sorted(by: { $0.plays > $1.plays }) where stat.plays >= 3 && stat.last < cutoff {
+        for stat in tracks.values.sorted(by: { $0.plays > $1.plays }) where stat.plays >= 3 && stat.last < cutoff {
             if !hidden.contains(stat.track.id) && seen.insert(stat.track.id).inserted { out.append(stat.track) }
         }
         return Array(out.prefix(50))

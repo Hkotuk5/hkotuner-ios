@@ -88,6 +88,7 @@ final class DeviceSync {
         let label = online?.identity
         lastSync = journal.server == label ? journal.lastSync : nil
         remoteListening = journal.server == label ? journal.remoteListening : ListeningSummary()
+        StatsStore.shared.setRemote(remoteListening)
     }
 
     func authenticateOnline(username: String, password: String, registering: Bool, email: String? = nil) async throws {
@@ -208,7 +209,7 @@ final class DeviceSync {
     }
 
     func sync() async {
-        guard !needsAccount, let account = online, !syncing, !LibraryStore.shared.locked else { return }
+        guard !needsAccount, !Offline.shared.on, let account = online, !syncing, !LibraryStore.shared.locked else { return }
         let label = account.identity
         guard ProcessInfo.processInfo.systemUptime >= onlineAllowedAt else {
             scheduleOnlineChanges()
@@ -251,7 +252,8 @@ final class DeviceSync {
             let reply = try JSONDecoder().decode(Response.self, from: data)
             let current = SharedLibrary(LibraryStore.shared.library)
             let merged = SharedLibrary.merge(base: sent.library, local: reply.library, incoming: current)
-            if merged != current { try LibraryStore.shared.applySync(merged) }
+            let playing = Player.shared.isPlaying ? Player.shared.current?.id : nil
+            try LibraryStore.shared.applySync(merged, here: StatsStore.shared.lastHeard, remote: reply.listening, playing: playing)
             if sent.profile == profile, let updated = reply.profile, updated != profile {
                 try setProfile(updated)
             }
@@ -264,9 +266,12 @@ final class DeviceSync {
             next.lastSync = Date()
             try persist(next)
             lastSync = next.lastSync
-            if remoteListening != reply.listening { remoteListening = reply.listening }
+            if remoteListening != reply.listening {
+                remoteListening = reply.listening
+                StatsStore.shared.setRemote(remoteListening)
+            }
             error = nil
-            if merged != reply.library || profile != reply.profile { onlineChangesPending = true }
+            if !merged.agrees(with: reply.library) || profile != reply.profile { onlineChangesPending = true }
         } catch is CancellationError {
         } catch OnlineAccount.Failure.expired {
             expireOnline(account)

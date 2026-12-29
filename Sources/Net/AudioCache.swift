@@ -42,6 +42,11 @@ actor AudioCache {
         return try await task.value
     }
 
+    /// the songs that are no longer wanted leave the network to the one that is
+    func keepOnly(_ videoId: String?) {
+        for (id, transfer) in transfers where id != videoId { transfer.cancel() }
+    }
+
     func pendingPlayback(_ videoId: String) async throws -> URL? {
         if let transfer = transfers[videoId] { return try await transfer.value }
         return Self.localFile(videoId)

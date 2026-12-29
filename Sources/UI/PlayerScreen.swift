@@ -51,7 +51,7 @@ struct PlayerScreen: View {
         .task(id: player.file) {
             beats = BeatMap()
             guard let file = player.file else { return }
-            let found = await Task.detached(priority: .utility) { BeatMap.read(file) }.value
+            let found = await BeatReader.shared.map(of: file)
             if !Task.isCancelled { beats = found }
         }
     }

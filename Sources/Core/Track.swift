@@ -113,6 +113,8 @@ struct Library: Codable {
     var artists: [FollowedArtist] = []
     var disliked: [Track] = []
     var tagsVersion: UInt32 = 0
+    /// when the history was last cleared (ms): older songs of other devices stay out of it
+    var historySince: UInt64?
 
     init() {}
 
@@ -125,6 +127,7 @@ struct Library: Codable {
         artists = try c.decodeIfPresent([FollowedArtist].self, forKey: .artists) ?? []
         disliked = try c.decodeIfPresent([Track].self, forKey: .disliked) ?? []
         tagsVersion = try c.decodeIfPresent(UInt32.self, forKey: .tagsVersion) ?? 0
+        historySince = try c.decodeIfPresent(UInt64.self, forKey: .historySince)
     }
 }
 

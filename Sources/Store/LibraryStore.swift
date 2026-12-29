@@ -20,13 +20,14 @@ final class LibraryStore {
     private(set) var dislikedIDs: Set<String> = []
     var lastError: String?
 
-    /// likes or playlists changed here: the account wants to know
+    /// likes, playlists, followed artists or hidden songs changed here: the account wants to know
     @ObservationIgnored var onSharedChange: (() -> Void)?
     /// the file was broken and is put aside: what is shown is not the whole library
     @ObservationIgnored private(set) var lost = false
     /// the file is there and cannot be opened now (the phone was not unlocked yet): nothing is written over it
     @ObservationIgnored private(set) var locked = false
     @ObservationIgnored private var tagsVersion: UInt32 = 0
+    @ObservationIgnored private var historySince: UInt64?
     private let fileURL: URL
     private let writer = FileWriter(label: "uk.hkot.hkotuner.library")
 
@@ -74,6 +75,7 @@ final class LibraryStore {
         all.artists = artists
         all.disliked = disliked
         all.tagsVersion = tagsVersion
+        all.historySince = historySince
         return all
     }
 
@@ -91,6 +93,7 @@ final class LibraryStore {
         if local != next.local { local = next.local }
         if artists != next.artists { artists = next.artists }
         tagsVersion = next.tagsVersion
+        historySince = next.historySince
     }
 
     private func change(_ edit: (inout Library) -> Void) {
@@ -104,7 +107,9 @@ final class LibraryStore {
         edit(&next)
         show(next)
         writer.write(next, to: fileURL)
-        if old.liked != next.liked || old.playlists != next.playlists { onSharedChange?() }
+        if old.liked != next.liked || old.playlists != next.playlists || old.artists != next.artists || old.disliked != next.disliked {
+            onSharedChange?()
+        }
     }
 
     /// waits until everything is in the file: the app is leaving the screen
@@ -112,9 +117,13 @@ final class LibraryStore {
 
     // MARK: likes and hidden songs
 
-    func applySync(_ shared: SharedLibrary) throws {
+    func applySync(_ shared: SharedLibrary, here: [String: UInt64] = [:], remote: ListeningSummary = .init(), playing: String? = nil) throws {
         var copy = library
         shared.apply(to: &copy)
+        copy.history = SharedHistory.merge(copy, here: here, remote: remote, playing: playing, limit: Self.historyLimit)
+        let old = library
+        if copy.liked == old.liked, copy.playlists == old.playlists, copy.artists == old.artists,
+           copy.disliked == old.disliked, copy.history == old.history { return }
         // in the file before the account's journal says so, or a crash between
         // the two would look like songs the listener removed
         try writer.writeNow(copy, to: fileURL)
@@ -169,7 +178,12 @@ final class LibraryStore {
         }
     }
 
-    func clearHistory() { change { $0.history.removeAll() } }
+    func clearHistory() { 
+        change {
+            $0.history.removeAll()
+            $0.historySince = Self.nowMs()
+        }
+    }
 
     // MARK: playlists
 

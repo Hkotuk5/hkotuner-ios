@@ -1,7 +1,10 @@
 import Foundation
 
 enum EmbeddedAudioResolver {
-    private static let queue = DispatchQueue(label: "uk.hkot.hkotuner.audioResolver", qos: .userInitiated)
+    private static let queue = DispatchQueue(label: "uk.hkot.hkotuner.audioResolver", qos: .userInitiated, attributes: .concurrent)
+
+    /// loads Python before the first song is asked for
+    static func warm() async { _ = try? await request("warm", "", provider: "") }
 
     static func searchSoundCloud(_ query: String) async throws -> [Track] {
         let response = try await request("search", query, provider: "SoundCloud")
@@ -84,6 +87,7 @@ enum EmbeddedAudioResolver {
 
     private static func request(_ operation: String, _ value: String, provider: String, quality: AudioQuality = .best) async throws -> Response {
         try Task.checkCancellation()
+        try Offline.check()
         let data = try JSONEncoder().encode(["operation": operation, "value": value, "quality": String(quality.rawValue)])
         let input = String(decoding: data, as: UTF8.self)
         let cancellation = RequestCancellation()

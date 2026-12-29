@@ -73,6 +73,7 @@ enum HTTP {
     }
 
     private static func send(_ request: URLRequest, what: String) async throws -> Data {
+        try Offline.check()
         let data: Data
         let response: URLResponse
         do {

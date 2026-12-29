@@ -7,6 +7,13 @@ final class Wave {
     private var picks: Set<String> = []
 
     func start() async throws -> [Track] {
+        if Offline.shared.on {
+            let library = LibraryStore.shared
+            let songs = Offline.shared.songs(in: library.library).filter { !library.dislikedIDs.contains($0.id) }
+            guard !songs.isEmpty else { throw HKError("Нет сети, а на телефоне пока нет скачанных песен") }
+            picks = Set(songs.map(\.id))
+            return songs.shuffled()
+        }
         let picker = picker
         let songs = batch(try await found(from: picker.seeds()), after: [], limit: 25)
         guard !songs.isEmpty else { throw HKError("Волна пустая, попробуй ещё раз") }
