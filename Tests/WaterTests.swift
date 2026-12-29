@@ -25,6 +25,9 @@ final class WaterTests: XCTestCase {
         XCTAssertGreaterThan(pool.now.filter { abs($0) > 0.02 }.count, 50)
         XCTAssertGreaterThan(CatDots.spots.count, 300)
         XCTAssertTrue(CatDots.spots.contains { $0.eye != nil })
+        // the drawing is even: as many dots on the left as on the right
+        let left = CatDots.spots.filter { $0.x < -0.02 }.count, right = CatDots.spots.filter { $0.x > 0.02 }.count
+        XCTAssertLessThan(abs(left - right), 60)
     }
 
     @MainActor

@@ -214,7 +214,7 @@ final class ScreenTests: XCTestCase {
                                 then: ((UIWindow) throws -> Void)? = nil) async throws {
         let light = Wardrobe.shared.scheme == .light
         let page = bar ? AnyView(NavigationStack { view }) : AnyView(view)
-        let host = UIHostingController(rootView: page.dressed().environment(\.dynamicTypeSize, type))
+        let host = UIHostingController(rootView: page.dressed().environment(\.dynamicTypeSize, type).environment(\.scenePhase, .active))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size)

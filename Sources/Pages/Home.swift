@@ -170,7 +170,7 @@ private struct WaveHero: View {
             .padding(.horizontal, 20)
         }
         .background(alignment: .top) {
-            WaterView(cat: (x: 0.5, y: 0.6, height: 0.5), quietTop: 0.32, fadeFrom: 0.76)
+            WaterView(cat: (x: 0.5, y: 0.6, height: 0.5), quietTop: 0.42, fadeFrom: 0.7)
                 .frame(height: 400)
                 // under the status bar too
                 .offset(y: -68)
@@ -227,8 +227,8 @@ struct WavePage: View {
             let spot = CGPoint(x: 28 + (geo.size.width - 56) * mood / 100, y: 44 + (geo.size.height - 88) * (1 - energy / 100))
             ZStack {
                 WaterView(finger: finger)
-                VStack { Text("С драйвом"); Spacer(); Text("Спокойно") }.padding(.vertical, 8)
-                HStack { Text("Грустно"); Spacer(); Text("Весело") }.padding(.horizontal, 14)
+                VStack { word("С драйвом"); Spacer(); word("Спокойно") }.padding(.vertical, 8)
+                HStack { word("Грустно"); Spacer(); word("Весело") }.padding(.horizontal, 10)
                 Circle().fill(Theme.accent).frame(width: 44, height: 44)
                     .overlay { Circle().strokeBorder(Theme.ink, lineWidth: 3) }
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
@@ -249,6 +249,11 @@ struct WavePage: View {
                 Slider(value: $energy, in: 0...100, step: 5) { Text("Энергия: от спокойного к драйву") }
             }
         }
+    }
+
+    /// readable over the dots
+    private func word(_ text: String) -> some View {
+        Text(text).padding(.horizontal, 10).padding(.vertical, 5).background(Theme.background.opacity(0.85), in: Capsule())
     }
 
     private func set(_ value: inout Double, _ part: CGFloat) {

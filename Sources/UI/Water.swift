@@ -193,7 +193,7 @@ final class Pool {
                 let v = y / size.height
                 if there < 1 {
                     var veil = 1.0
-                    if v < look.quietTop { veil = 0.3 + 0.7 * Self.smooth(Double(v / look.quietTop)) }
+                    if v < look.quietTop { veil = 0.12 + 0.88 * Self.smooth(Double(v / look.quietTop)) }
                     if v > look.fadeFrom { veil *= max(0, 1 - Double((v - look.fadeFrom) / (1 - look.fadeFrom))) }
                     alpha *= veil + (1 - veil) * there
                 }
@@ -239,7 +239,10 @@ enum CatDots {
         for row in 0..<50 {
             for col in 0..<50 {
                 let point = CGPoint(x: drawing.frame[0] + (Double(col) + 0.5) * cell, y: drawing.frame[1] + (Double(row) + 0.5) * cell)
-                guard let top = layers.last(where: { $0.path.contains(point) }) else { continue }
+                guard let top = layers.last(where: { layer in
+                    // a point level with a corner of the drawing is taken for an inner one: its neighbours must agree
+                    [-0.23, 0, 0.19].allSatisfy { layer.path.contains(CGPoint(x: point.x, y: point.y + $0 * cell)) }
+                }) else { continue }
                 if top.eyes {
                     spots.append(Spot(x: point.x, y: point.y, eye: min(1, abs(point.y - eyes.midY) / max(1, eyes.height / 2))))
                 } else if top.fur {
