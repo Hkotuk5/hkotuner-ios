@@ -4,6 +4,12 @@ import Foundation
 struct DailyMix {
     let title: String
     let tracks: [Track]
+
+    init(title: String, tracks: [Track]) {
+        self.title = title
+        self.tracks = tracks
+    }
+
     var cover: URL? {
         for track in tracks {
             if let url = track.thumbnailURL, url.scheme == "https" { return url }
