@@ -79,10 +79,10 @@ final class SongLoader {
         Task(priority: .utility) {
             guard let address = try? await request.value, prepared?.request == request else { return }
             if Self.isFile(address), let id = next.videoId {
-                _ = try? await AudioCache.shared.cachePlayback(address.url, videoId: id)
-            } else {
-                stream = WarmStream(address)
+                if (try? await AudioCache.shared.cachePlayback(address.url, videoId: id)) != nil { return }
+                guard prepared?.request == request else { return }
             }
+            stream = WarmStream(address.streamed)
         }
     }
 
@@ -94,7 +94,8 @@ final class SongLoader {
 
     private static func isFile(_ address: Address) -> Bool { !address.hls && address.format?.lowercased() == "m4a" }
 
-    func find(_ track: Track) async throws -> Found {
+    /// `refused`: YouTube has just asked for a bot check, so it is left alone for a while
+    func find(_ track: Track, refused: Bool = false) async throws -> Found {
         await AudioCache.shared.keepOnly(track.videoId)
         let request = prepared?.id == track.id && prepared?.url == track.url ? prepared?.request : nil
         let warm = request == nil ? nil : stream
@@ -117,10 +118,11 @@ final class SongLoader {
         guard track.isSoundCloud || id != nil else { throw HKError("этот трек играет только на компьютере") }
         if let id, let file = AudioCache.localFile(id) { return Found(source: .file(file)) }
         do {
+            if refused, !track.isSoundCloud { throw BotCheckError() }
             let address: Address
             if let known = try await Self.ready(request) { address = known }
             else { address = try await EmbeddedAudioResolver.address(for: track, download: false) }
-            if let id, Self.isFile(address) { return try await Self.first(address, id) }
+            if let id, Self.isFile(address) { return try await Self.first(address, id, warm: warm) }
             return Found(source: .stream(address.url, duration: address.duration),
                          warm: warm?.address.url == address.url ? warm : nil, address: address)
         } catch {
@@ -133,18 +135,19 @@ final class SongLoader {
 
     /// The file and the stream are asked for together. The file is better (the
     /// equalizer works on it), but on a slow network the music does not wait for it.
-    private static func first(_ address: Address, _ id: String) async throws -> Found {
-        let stream = WarmStream(address), began = Date()
+    static func first(_ address: Address, _ id: String, warm: WarmStream? = nil) async throws -> Found {
+        let stream = warm ?? WarmStream(address.streamed), began = Date()
         var refused: Error?
         Task { do { _ = try await AudioCache.shared.cachePlayback(address.url, videoId: id) } catch { refused = error } }
         while true {
             if let file = AudioCache.localFile(id) { return Found(source: .file(file)) }
             let waited = Date().timeIntervalSince(began)
             if stream.isReady, refused != nil || waited > patience {
-                return Found(source: .stream(address.url, duration: address.duration), warm: stream, address: address)
+                return Found(source: .stream(stream.address.url, duration: address.duration), warm: stream,
+                             address: refused == nil ? address : stream.address)
             }
-            if let refused, stream.player.currentItem?.status == .failed || waited > 15 { throw refused }
-            if waited > 40 { throw HKError("сеть слишком медленная") }
+            if let refused, stream.player.currentItem?.status == .failed || waited > 12 { throw refused }
+            if waited > 25 { throw HKError("сеть слишком медленная") }
             try await Task.sleep(for: .milliseconds(60))
         }
     }

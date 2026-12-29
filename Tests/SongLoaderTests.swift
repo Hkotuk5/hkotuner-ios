@@ -1,0 +1,26 @@
+import AVFoundation
+import XCTest
+@testable import hkotuner
+
+@MainActor
+final class SongLoaderTests: XCTestCase {
+    /// YouTube refuses the plain file: the song still starts, from its playlist
+    func testARefusedFileLeavesTheStream() async throws {
+        let sound = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: sound) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100 * 5))
+        buffer.frameLength = buffer.frameCapacity
+        try AVAudioFile(forWriting: sound, settings: format.settings).write(from: buffer)
+
+        // nothing listens on port 1, so the file is refused at once
+        let refused = try XCTUnwrap(URL(string: "https://127.0.0.1:1/song.m4a"))
+        let address = SongLoader.Address(url: refused, format: "m4a", hls: false, duration: 5, stream: sound)
+        let began = Date()
+        let found = try await SongLoader.first(address, "refusedfile")
+        XCTAssertEqual(found.source.url, sound)
+        XCTAssertEqual(found.address?.url, sound)
+        XCTAssertNotNil(found.warm)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 10)
+    }
+}

@@ -136,7 +136,7 @@ struct Toast: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task(id: text) {
                         AccessibilityNotification.Announcement(text).post()
-                        try? await Task.sleep(for: .seconds(4))
+                        try? await Task.sleep(for: .seconds(max(4, Double(text.count) / 14)))
                         if !Task.isCancelled { player.message = nil }
                     }
             }

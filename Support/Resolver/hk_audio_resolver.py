@@ -79,13 +79,8 @@ def resolve(address, *, download=False, quality=0):
         "youtube.com", "www.youtube.com", "music.youtube.com", "youtu.be", "soundcloud.com",
     }:
         raise ResolverError("unsupported_link")
-    # The plain file is what the app plays. Its address needs one request less than the playlist.
-    try:
-        return pick(extract(address, skip=("hls", "dash")), download=download, quality=quality)
-    except ResolverError as failure:
-        if str(failure) not in {"no_audio_format", "unavailable"}:
-            raise
-    return pick(extract(address), download=download, quality=quality)
+    # YouTube cuts some plain files off after the first megabyte: the playlist must come along.
+    return pick(extract(address, skip=("dash",)), download=download, quality=quality)
 
 
 def pick(info, *, download, quality):
@@ -101,20 +96,26 @@ def pick(info, *, download, quality):
             return (2, rate)
         return (1, -rate)
 
+    result = None
     for audio in sorted(formats, key=preference, reverse=True):
         protocol = audio.get("protocol") or ""
         if (audio.get("vcodec") == "none"
-                and audio.get("acodec", "none") != "none"
+                # YouTube's playlists do not name their codec at all
+                and audio.get("acodec") != "none"
                 and not audio.get("has_drm")
                 and "preview" not in (audio.get("format_id") or "").lower()
                 and https_url(audio.get("url"))
                 and (protocol.startswith("m3u8") or audio.get("ext") in {"m4a", "mp3", "aac"})):
-            result = {"url": audio["url"], "format": audio.get("ext"), "protocol": protocol}
-            duration = info.get("duration")
-            if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0:
-                result["duration"] = duration
-            return result
-    raise ResolverError("no_audio_format")
+            if result is None:
+                result = {"url": audio["url"], "format": audio.get("ext"), "protocol": protocol}
+            if protocol.startswith("m3u8"):
+                result.setdefault("stream", audio["url"])
+    if result is None:
+        raise ResolverError("no_audio_format")
+    duration = info.get("duration")
+    if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0:
+        result["duration"] = duration
+    return result
 
 
 def search_soundcloud(query):

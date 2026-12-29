@@ -20,14 +20,22 @@ enum EmbeddedAudioResolver {
         let duration: Double?
         let quality: AudioQuality
         let reuseDeadline: Date
+        /// the same song as a playlist, for when the file is refused
+        let stream: URL?
 
-        init(url: URL, format: String?, hls: Bool, duration: Double? = nil, quality: AudioQuality = .current) {
+        init(url: URL, format: String?, hls: Bool, duration: Double? = nil, quality: AudioQuality = .current, stream: URL? = nil) {
+            self.stream = stream
             self.quality = quality
             self.url = url
             self.format = format
             self.hls = hls
             self.duration = duration
             self.reuseDeadline = EmbeddedAudioResolver.reuseDeadline(for: url, from: Date())
+        }
+
+        var streamed: AudioAddress {
+            guard !hls, let stream else { return self }
+            return AudioAddress(url: stream, format: nil, hls: true, duration: duration, quality: quality)
         }
     }
 
@@ -51,19 +59,21 @@ enum EmbeddedAudioResolver {
             throw HKError("\(provider) не отдал аудиопоток")
         }
         return AudioAddress(url: url, format: response.format, hls: response.protocolName?.hasPrefix("m3u8") == true,
-                            duration: response.duration, quality: quality)
+                            duration: response.duration, quality: quality,
+                            stream: response.stream?.scheme == "https" ? response.stream : nil)
     }
 
     private struct Response: Decodable {
         var error: String?
         var url: URL?
+        var stream: URL?
         var tracks: [Track]?
         var format: String?
         var duration: Double?
         var protocolName: String?
 
         enum CodingKeys: String, CodingKey {
-            case error, url, tracks, format, duration
+            case error, url, stream, tracks, format, duration
             case protocolName = "protocol"
         }
     }

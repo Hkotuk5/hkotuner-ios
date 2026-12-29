@@ -244,7 +244,11 @@ final class Downloads {
             defer { endHandoff() }
             if track.isYouTube, UIApplication.shared.applicationState == .active {
                 handoff = UIApplication.shared.beginBackgroundTask(withName: "Hand off offline audio") { endHandoff() }
-                if try await saveInForeground(remote, track: track) { return }
+                do {
+                    if try await saveInForeground(remote, track: track) { return }
+                } catch let error as HKError where error.message.contains("403") && remote.stream != nil {
+                    return try await downloadHLS(remote.streamed.url, track: track)
+                }
             }
             let job = FileJob(track: track, format: remote.format ?? "m4a")
             let metadata = try JSONEncoder().encode(job)

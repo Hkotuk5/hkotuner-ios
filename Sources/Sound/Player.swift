@@ -39,8 +39,16 @@ final class Player {
     @ObservationIgnored private var extending: Task<Void, Never>?
     @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var address: (id: String, value: SongLoader.Address)?
-    /// after a bot check YouTube's page gets its turn first for a while
-    @ObservationIgnored private var pageUntil = Date.distantPast
+    /// after a bot check YouTube is not asked for songs for a while
+    @ObservationIgnored private var refusedUntil = Date.distantPast
+    /// YouTube's page did not start: it is not waited for again for a while
+    @ObservationIgnored private var pageBrokenUntil = Date.distantPast
+    /// why the current song could not be found; nil until that happens
+    @ObservationIgnored private var refusal: Error?
+    /// the song that had its second attempt, and where in the song that was
+    @ObservationIgnored private var retried: (id: String, at: Double)?
+    /// seconds a playing stream has stood still
+    @ObservationIgnored private var stuck: Double = 0
     /// where a song that is not loaded yet will start
     @ObservationIgnored private var resumeAt: Double?
     @ObservationIgnored private var failures = 0
@@ -193,9 +201,11 @@ final class Player {
     func pause() {
         wanted = false
         interrupted = false
-        if kind == .none {
+        if kind == .none || kind == .page && isLoading {
             // the song is still being looked for: it must not start by itself
             loading?.cancel()
+            output.stop()
+            refreshKind()
             if let starting {
                 starting.cancel()
                 self.starting = nil
@@ -327,6 +337,8 @@ final class Player {
         }
         wanted = true
         address = nil
+        refusal = nil
+        stuck = 0
         resumeAt = nil
         message = nil
         isPlaying = false
@@ -344,7 +356,7 @@ final class Player {
         loading = Task {
             defer { UIApplication.shared.endBackgroundTask(background) }
             do {
-                let found = try await loader.find(track)
+                let found = try await loader.find(track, refused: refusedUntil > Date())
                 guard !Task.isCancelled, current?.id == track.id else { return }
                 try? AVAudioSession.sharedInstance().setActive(true)
                 address = found.address.map { (track.id, $0) }
@@ -355,8 +367,10 @@ final class Player {
                 started(track)
             } catch {
                 guard !Task.isCancelled, current?.id == track.id else { return }
-                if WebPlayer.mode != "off", track.videoId != nil, error is BotCheckError || error is HKError || error is HTTPStatusError {
-                    if SongLoader.isLimited(error) { pageUntil = Date().addingTimeInterval(30 * 60) }
+                if SongLoader.isLimited(error), refusedUntil < Date() { refusedUntil = Date().addingTimeInterval(5 * 60) }
+                refusal = error
+                if WebPlayer.mode != "off", pageBrokenUntil < Date(), track.videoId != nil,
+                   error is BotCheckError || error is HKError || error is HTTPStatusError {
                     openPage(track, at: resumeAt ?? start)
                 } else {
                     failed(track, error)
@@ -366,8 +380,7 @@ final class Player {
     }
 
     private func pageFirst(for track: Track) -> Bool {
-        guard track.isYouTube, WebPlayer.mode != "off", !SongLoader.isOnPhone(track) else { return false }
-        return WebPlayer.mode == "always" || pageUntil > Date()
+        track.isYouTube && WebPlayer.mode == "always" && !SongLoader.isOnPhone(track)
     }
 
     private func openPage(_ track: Track, at start: Double?) {
@@ -402,20 +415,36 @@ final class Player {
 
     private func soundFailed(_ reason: String) {
         guard let track = current else { return }
-        let at = position
+        let at = position, wasPage = kind == .page
         output.stop()
         refreshKind()
         isPlaying = false
         resumeAt = at
         // a broken cached copy would fail again next time
         if let id = track.videoId, !AudioCache.isOffline(id) { try? FileManager.default.removeItem(at: AudioCache.cacheFile(id)) }
-        failed(track, HKError(reason))
+        if wasPage { pageBrokenUntil = Date().addingTimeInterval(10 * 60) }
+        // a broken stream gets a fresh address and goes on from the same place
+        if refusal == nil, retried?.id != track.id || at > (retried?.at ?? 0) + 20 {
+            retried = (track.id, at)
+            let played = heard, known = counted
+            load(at: at)
+            heard = played
+            counted = known
+            return
+        }
+        failed(track, refusal ?? HKError(reason))
     }
 
     private func failed(_ track: Track, _ error: Error) {
         isLoading = false
         failures += 1
+        resumeAt = position
         tellLockScreen()
+        if error is URLError {
+            // the network is gone, not the song: the next one would fail too
+            message = "«\(track.title)» ждёт сеть: \(error.localizedDescription)"
+            return
+        }
         if error is BotCheckError {
             message = "«\(track.title)» YouTube сейчас не отдал. \(error.localizedDescription)"
             // other YouTube songs would be refused too: go to one that does not ask it
@@ -449,7 +478,8 @@ final class Player {
     }
 
     private func warmNext() {
-        guard !Offline.shared.on, kind != .none, !isLoading, index + 1 < queue.count, !pageFirst(for: queue[index + 1]) else { return loader.cool() }
+        guard !Offline.shared.on, kind != .none, !isLoading, index + 1 < queue.count, !pageFirst(for: queue[index + 1]),
+              !queue[index + 1].isYouTube || refusedUntil < Date() else { return loader.cool() }
         loader.warm(queue[index + 1], soon: length - position <= 60)
     }
 
@@ -497,7 +527,11 @@ final class Player {
         guard kind != .none else { return }
         output.measure()
         let time = output.time
-        if abs(time - position) > 0.01 { position = time }
+        if abs(time - position) > 0.01 { position = time; stuck = 0 }
+        else if kind == .stream, isPlaying {
+            stuck += passed
+            if stuck > 15 { return soundFailed("звук не идёт") }
+        }
         if let sleepAt {
             if sleepAt <= now {
                 pause()

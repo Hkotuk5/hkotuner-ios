@@ -62,7 +62,7 @@ final class WebPlayer: NSObject {
 
         watchdog?.cancel()
         watchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 25_000_000_000)
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
             guard let self, !Task.isCancelled, self.expected == videoId, !self.started else { return }
             self.onError?(self.sawVideo
                 ? "Плеер YouTube не начал играть. Открой его (Настройки → Плеер YouTube) — возможно, там нужно войти или что-то подтвердить."
