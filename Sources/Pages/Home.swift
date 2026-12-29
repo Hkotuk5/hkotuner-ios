@@ -64,7 +64,7 @@ private struct HomeHeader: View {
             }
             .lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
-            NavigationLink(value: Route.settings) { Avatar(size: 42) }
+            NavigationLink(value: Route.settings) { Avatar(size: 42, empty: "gearshape.fill") }
                 .buttonStyle(Press()).accessibilityLabel("Настройки и профиль")
         }
     }
@@ -89,6 +89,7 @@ private struct HomeHeader: View {
 
 struct Avatar: View {
     let size: CGFloat
+    var empty = "person.fill"
 
     var body: some View {
         let profile = DeviceSync.shared.profile
@@ -99,7 +100,7 @@ struct Avatar: View {
                 } else if let letter = profile?.name.first {
                     Text(String(letter).uppercased()).font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(Theme.accent)
                 } else {
-                    Image(systemName: "gearshape.fill").font(.system(size: size * 0.42)).foregroundStyle(Theme.ink)
+                    Image(systemName: empty).font(.system(size: size * 0.42)).foregroundStyle(Theme.ink)
                 }
             }
             .frame(width: size, height: size)
