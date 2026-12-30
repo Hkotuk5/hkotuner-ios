@@ -1,4 +1,5 @@
 import AVFoundation
+import UniformTypeIdentifiers
 import XCTest
 @testable import hkotuner
 
@@ -83,7 +84,7 @@ final class PlaylistDownloadTests: XCTestCase {
 
     func testSoundCloudPartsBecomeOneFile() async throws {
         let segments = Segments()
-        let writer = AVAssetWriter(contentType: .mpeg4Audio)
+        let writer = AVAssetWriter(contentType: .mpeg4Movie)
         writer.outputFileTypeProfile = .mpeg4AppleHLS
         writer.preferredOutputSegmentInterval = CMTime(seconds: 2, preferredTimescale: 1)
         writer.initialSegmentStartTime = .zero
