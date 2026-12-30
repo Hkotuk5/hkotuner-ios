@@ -16,6 +16,8 @@ final class SoundOutput {
     var onAd: ((Bool) -> Void)?
     var onFinish: (() -> Void)?
     var onFail: ((String) -> Void)?
+    /// YouTube's page waits for the listener
+    var onAsks: ((String) -> Void)?
 
     private let engine = EnginePlayer()
     private let page = WebPlayer.shared
@@ -33,6 +35,7 @@ final class SoundOutput {
         page.onState = { [weak self] in self?.pageMoved($0) }
         page.onEnded = { [weak self] in if self?.kind == .page { self?.onFinish?() } }
         page.onError = { [weak self] in if self?.kind == .page { self?.onFail?($0) } }
+        page.onAsks = { [weak self] in if self?.kind == .page { self?.onAsks?($0) } }
         let center = NotificationCenter.default
         center.publisher(for: .AVPlayerItemDidPlayToEndTime).receive(on: DispatchQueue.main).sink { [weak self] note in
             guard let self, self.kind == .stream, let item = note.object as? AVPlayerItem, item === self.stream.currentItem else { return }

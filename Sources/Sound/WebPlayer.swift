@@ -35,6 +35,8 @@ final class WebPlayer: NSObject {
     var onState: ((State) -> Void)?
     var onEnded: (() -> Void)?
     var onError: ((String) -> Void)?
+    /// the page waits for the listener: a question about cookies, a sign-in
+    var onAsks: ((String) -> Void)?
 
     private(set) lazy var webView: WKWebView = makeWebView()
     private var expected: String?
@@ -190,6 +192,11 @@ final class WebPlayer: NSObject {
         return web
     }
 
+    private func asks(_ text: String) {
+        watchdog?.cancel()
+        onAsks?(text)
+    }
+
     fileprivate func received(_ body: Any) {
         guard let message = body as? [String: Any], let type = message["type"] as? String, expected != nil else { return }
         switch type {
@@ -211,6 +218,16 @@ final class WebPlayer: NSObject {
             // still this song: repeat-one seeks back and plays it again
             watchdog?.cancel()
             onEnded?()
+        case "refused":
+            guard !started else { return }
+            let reason = message["reason"] as? String ?? ""
+            if message["status"] as? String == "LOGIN_REQUIRED" {
+                asks(reason.lowercased().contains("your age") || reason.lowercased().contains("возраст")
+                    ? "YouTube отдаёт эту песню только после подтверждения возраста. Войди в свой аккаунт на его странице, и она включится."
+                    : "YouTube просит войти в аккаунт на его странице. После этого песня включится.")
+            } else {
+                onError?("YouTube не отдаёт эту песню" + (reason.isEmpty ? "" : ": \(reason)"))
+            }
         case "error":
             guard !started else { return }
             onError?("YouTube не смог проиграть эту песню на своей странице")
@@ -264,6 +281,15 @@ final class WebPlayer: NSObject {
         }
         if (!hk.want && !v.paused) { v.pause(); }
         if (!v.paused && !ad && v.currentTime > 0) { hk.started = true; }
+        if (!hk.started && !hk.refusedSent && id === hk.expected) {
+          try {
+            var said = document.getElementById('movie_player').getPlayerResponse().playabilityStatus;
+            if (said && said.status && said.status !== 'OK') {
+              hk.refusedSent = true;
+              post({ type: 'refused', status: said.status, reason: said.reason || '' });
+            }
+          } catch (e) {}
+        }
         post({ type: 'state', found: true, time: v.currentTime || 0, duration: duration, paused: v.paused, ad: ad });
       }
       hk.reportState = function () { update(false); };
@@ -278,6 +304,12 @@ extension WebPlayer: WKNavigationDelegate, WKUIDelegate {
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
         return nil
+    }
+
+    /// YouTube asks about cookies before it opens anything: the hidden page would wait for ever
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard expected != nil, !started, webView.url?.host?.hasPrefix("consent.") == true else { return }
+        asks("YouTube ждёт ответа про cookies. Ответь на его странице, и песня включится.")
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

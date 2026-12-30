@@ -14,6 +14,12 @@ struct BotCheckError: LocalizedError {
     }
 }
 
+/// YouTube gives the song only to an account of a grown-up. The app does not go
+/// around it: the listener signs in on YouTube's own page.
+struct AgeCheckError: LocalizedError {
+    var errorDescription: String? { "YouTube отдаёт эту песню только после подтверждения возраста" }
+}
+
 /// a server answered with an error status
 struct HTTPStatusError: LocalizedError {
     let code: Int

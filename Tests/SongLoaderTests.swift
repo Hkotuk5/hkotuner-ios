@@ -24,3 +24,22 @@ final class SongLoaderTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(began), 10)
     }
 }
+
+/// YouTube's page waits for the listener: the song stays, with the reason and the way out
+@MainActor
+final class PageAsksTests: XCTestCase {
+    func testTheSongWaitsForTheListener() {
+        let player = Player.shared
+        player.autoContinue = false
+        player.play([.youtube(id: "agecheck001", title: "Test", artist: "Test"), .youtube(id: "agecheck002", title: "Next", artist: "Test")])
+        defer { player.pause(); player.clearUpcoming() }
+        player.pageWaits("ask")
+        XCTAssertEqual(player.current?.videoId, "agecheck001")
+        XCTAssertEqual(player.pageAsks, "ask")
+        XCTAssertEqual(player.message, "ask")
+        XCTAssertFalse(player.isLoading)
+        player.pageAnswered()
+        XCTAssertNil(player.pageAsks)
+        XCTAssertTrue(player.isLoading)
+    }
+}

@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,7 +15,9 @@ os.environ["SSL_CERT_FILE"] = certifi.where()
 
 
 class ResolverError(Exception):
-    pass
+    def __init__(self, code, reason=None):
+        super().__init__(code)
+        self.reason = reason
 
 
 class ResolverLog:
@@ -70,7 +73,15 @@ def extract(address, *, flat=False, skip=()):
                 raise ResolverError("bot_check") from None
             if "429" in detail:
                 raise ResolverError("rate_limited") from None
-            raise ResolverError("unavailable") from None
+            if "confirm your age" in detail:
+                raise ResolverError("age_check") from None
+            raise ResolverError("unavailable", reason(str(failure))) from None
+
+
+def reason(text):
+    """What the site said, without yt-dlp's own prefix and advice."""
+    text = re.sub(r"^(ERROR: )?(\[[^\]]+\] )?([\w-]+: )?", "", text.strip())
+    return re.split(r"\n|https?://|Use --|See  ", text)[0].strip()[:140]
 
 
 def resolve(address, *, download=False, quality=0):
@@ -159,7 +170,7 @@ def request(raw):
         else:
             response = {"error": "unsupported_operation"}
     except ResolverError as failure:
-        response = {"error": str(failure)}
+        response = {"error": str(failure), "reason": failure.reason}
     except Exception:
         response = {"error": "runtime_error"}
     return json.dumps(response, ensure_ascii=False)

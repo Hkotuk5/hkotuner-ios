@@ -109,6 +109,7 @@ struct YouTubePage: View {
                     Button { leaving = true } label: { Image(systemName: "rectangle.portrait.and.arrow.right") }.accessibilityLabel("Выйти на странице")
                 }
             }
+            .onDisappear { Player.shared.pageAnswered() }
             .confirmationDialog("Выйти из аккаунта на странице YouTube?", isPresented: $leaving, titleVisibility: .visible) {
                 Button("Выйти", role: .destructive) { WebPlayer.shared.signOut() }
             }

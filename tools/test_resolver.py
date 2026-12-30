@@ -14,6 +14,8 @@ both = resolver.pick({"formats": [silent, *playlists, file], "duration": 5}, dow
 assert both == {"url": "https://x.y/140", "format": "m4a", "protocol": "https", "stream": "https://x.y/234", "duration": 5}
 assert resolver.pick({"formats": playlists}, download=True, quality=0)["url"] == "https://x.y/234"
 assert "stream" not in resolver.pick({"formats": [file]}, download=False, quality=0)
+assert resolver.reason("ERROR: [youtube] GywV7rF7fzs: Video unavailable. This video is private") == "Video unavailable. This video is private"
+assert resolver.reason("ERROR: [soundcloud] 236: This video is DRM protected") == "This video is DRM protected"
 try:
     resolver.pick({"formats": [silent]}, download=False, quality=0)
     raise SystemExit("a silent format was picked")

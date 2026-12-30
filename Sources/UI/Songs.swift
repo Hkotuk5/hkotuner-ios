@@ -140,6 +140,9 @@ struct SongMoreMenu: View {
                 try await Downloads.shared.keep(track, playing: player.playingAddress(for: track))
                 if Downloads.shared.saved.contains(track.id) { player.message = "Скачано: \(track.title)" }
             } catch is CancellationError {
+            } catch let error as AgeCheckError {
+                player.message = "\(error.localizedDescription). Выбери другую запись."
+                Router.shared.sheet = .pickSource(track)
             } catch { player.message = error.localizedDescription }
         }
     }

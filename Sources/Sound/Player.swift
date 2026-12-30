@@ -30,6 +30,8 @@ final class Player {
     var autoContinue = true
     /// one line for the listener, shown over any screen
     var message: String?
+    /// what YouTube's page wants from the listener before this song can play
+    private(set) var pageAsks: String?
 
     @ObservationIgnored let output = SoundOutput()
     @ObservationIgnored private let loader = SongLoader()
@@ -76,6 +78,7 @@ final class Player {
         output.onAd = { [weak self] in self?.ad = $0 }
         output.onFinish = { [weak self] in self?.finished() }
         output.onFail = { [weak self] in self?.soundFailed($0) }
+        output.onAsks = { [weak self] in self?.pageWaits($0) }
         watchAudioSession()
         restoreSession()
         ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -338,6 +341,7 @@ final class Player {
         wanted = true
         address = nil
         refusal = nil
+        pageAsks = nil
         stuck = 0
         resumeAt = nil
         message = nil
@@ -369,8 +373,8 @@ final class Player {
                 guard !Task.isCancelled, current?.id == track.id else { return }
                 if SongLoader.isLimited(error), refusedUntil < Date() { refusedUntil = Date().addingTimeInterval(5 * 60) }
                 refusal = error
-                if WebPlayer.mode != "off", pageBrokenUntil < Date(), track.videoId != nil,
-                   error is BotCheckError || error is HKError || error is HTTPStatusError {
+                if WebPlayer.mode != "off", pageBrokenUntil < Date() || error is AgeCheckError, track.videoId != nil,
+                   error is AgeCheckError || error is BotCheckError || error is HKError || error is HTTPStatusError {
                     openPage(track, at: resumeAt ?? start)
                 } else {
                     failed(track, error)
@@ -422,7 +426,7 @@ final class Player {
         resumeAt = at
         // a broken cached copy would fail again next time
         if let id = track.videoId, !AudioCache.isOffline(id) { try? FileManager.default.removeItem(at: AudioCache.cacheFile(id)) }
-        if wasPage { pageBrokenUntil = Date().addingTimeInterval(10 * 60) }
+        if wasPage, !(refusal is AgeCheckError) { pageBrokenUntil = Date().addingTimeInterval(10 * 60) }
         // a broken stream gets a fresh address and goes on from the same place
         if refusal == nil, retried?.id != track.id || at > (retried?.at ?? 0) + 20 {
             retried = (track.id, at)
@@ -433,6 +437,26 @@ final class Player {
             return
         }
         failed(track, refusal ?? HKError(reason))
+    }
+
+    /// The song waits until the listener has answered YouTube on its page. With
+    /// the phone in the pocket nobody can answer, so the music goes on.
+    func pageWaits(_ text: String) {
+        guard let track = current else { return }
+        output.stop()
+        refreshKind()
+        isPlaying = false
+        guard UIApplication.shared.applicationState == .active else { return failed(track, HKError(text)) }
+        isLoading = false
+        resumeAt = position
+        tellLockScreen()
+        pageAsks = text
+        message = text
+    }
+
+    func pageAnswered() {
+        pageBrokenUntil = .distantPast
+        if pageAsks != nil { load(at: resumeAt) }
     }
 
     private func failed(_ track: Track, _ error: Error) {

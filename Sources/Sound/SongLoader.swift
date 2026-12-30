@@ -127,7 +127,7 @@ final class SongLoader {
                          warm: warm?.address.url == address.url ? warm : nil, address: address)
         } catch {
             try Task.checkCancellation()
-            guard let id, !track.isSoundCloud, !Self.isLimited(error) else { throw error }
+            guard let id, !track.isSoundCloud, !Self.isLimited(error), !(error is AgeCheckError) else { throw error }
             let source = try await AudioCache.shared.playable(videoId: id, preferStream: true)
             return Found(source: source, address: source.url.isFileURL ? nil : Address(url: source.url, format: nil, hls: true))
         }

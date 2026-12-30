@@ -65,6 +65,7 @@ enum EmbeddedAudioResolver {
 
     private struct Response: Decodable {
         var error: String?
+        var reason: String?
         var url: URL?
         var stream: URL?
         var tracks: [Track]?
@@ -73,7 +74,7 @@ enum EmbeddedAudioResolver {
         var protocolName: String?
 
         enum CodingKeys: String, CodingKey {
-            case error, url, stream, tracks, format, duration
+            case error, reason, url, stream, tracks, format, duration
             case protocolName = "protocol"
         }
     }
@@ -122,9 +123,12 @@ enum EmbeddedAudioResolver {
         switch response.error {
         case nil: return response
         case "bot_check" where provider == "YouTube": throw BotCheckError()
+        case "age_check" where provider == "YouTube": throw AgeCheckError()
         case "rate_limited": throw HTTPStatusError(code: 429, what: provider)
         case "runtime_error": throw HKError("Ошибка встроенного модуля аудио")
-        default: throw HKError("\(provider) не предоставил доступный аудиопоток")
+        default:
+            let reason = response.reason ?? ""
+            throw HKError("\(provider) не отдаёт эту песню" + (reason.isEmpty ? "" : ": \(reason)"))
         }
     }
 }

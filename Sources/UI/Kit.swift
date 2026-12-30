@@ -126,8 +126,14 @@ struct Toast: View {
     var body: some View {
         ZStack {
             if let text = player.message {
-                Text(text)
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(4)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(text)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(5)
+                    if player.pageAsks == text {
+                        Button("Открыть страницу YouTube") { player.message = nil; Router.shared.open(.youtubePage) }
+                            .font(.subheadline.weight(.semibold)).tint(Theme.accent).frame(minHeight: 32)
+                    }
+                }
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .shadow(color: .black.opacity(0.25), radius: 14, y: 5)
@@ -136,7 +142,7 @@ struct Toast: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task(id: text) {
                         AccessibilityNotification.Announcement(text).post()
-                        try? await Task.sleep(for: .seconds(max(4, Double(text.count) / 14)))
+                        try? await Task.sleep(for: .seconds(max(player.pageAsks == text ? 15 : 4, Double(text.count) / 14)))
                         if !Task.isCancelled { player.message = nil }
                     }
             }
