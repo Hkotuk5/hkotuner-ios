@@ -275,13 +275,13 @@ struct StoragePage: View {
         guard !tracks.isEmpty else { note = "Все любимые уже на телефоне"; return }
         job = (0, tracks.count)
         Task {
-            var failed = 0
+            var failed = 0, reason = ""
             for (i, track) in tracks.enumerated() {
-                do { try await downloads.keepForLibrary(track) } catch { failed += 1 }
+                do { try await downloads.keepForLibrary(track) } catch { failed += 1; reason = error.localizedDescription }
                 job = (i + 1, tracks.count)
             }
             job = nil
-            note = failed == 0 ? "Готово" : "Не скачалось: \(failed). Удерживай такую песню и выбери другой источник."
+            note = failed == 0 ? "Готово" : "Не скачалось: \(failed). \(reason)"
         }
     }
 }

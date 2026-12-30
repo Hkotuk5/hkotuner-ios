@@ -197,18 +197,25 @@ final class Downloads {
         try await store(address, for: track)
     }
 
+    /// YouTube has just refused: a whole library of songs must not keep asking it
+    @ObservationIgnored private var refused: (until: Date, block: YouTubeDownloadBlock)?
+
+    /// The song itself, and when YouTube does not give it, the same recording from SoundCloud.
     func keepForLibrary(_ track: Track) async throws {
         guard source(for: track) == nil, !running.contains(track.id) else { return }
-        guard track.isYouTube, track.videoId.flatMap(AudioCache.localFile) == nil else {
-            try await keep(track)
-            return
+        do {
+            try await keep(track, youtubeBlock: refused.flatMap { $0.until > Date() ? $0.block : nil })
+        } catch {
+            try Task.checkCancellation()
+            if let block = error as? YouTubeDownloadBlock, refused.map({ $0.until <= Date() }) ?? true {
+                refused = (Date().addingTimeInterval(300), block)
+            }
+            guard track.isYouTube, !(error is URLError), !Offline.shared.on else { throw error }
+            let results = (try? await EmbeddedAudioResolver.searchSoundCloud("\(track.artist) \(track.title)")) ?? []
+            let matches = results.filter { Self.matchesRecording(track, $0) }
+            guard matches.count == 1, let recording = matches.first else { throw error }
+            try await keep(track, recording: recording)
         }
-        let results = try await EmbeddedAudioResolver.searchSoundCloud("\(track.artist) \(track.title)")
-        let matches = results.filter { Self.matchesRecording(track, $0) }
-        guard matches.count == 1, let recording = matches.first else {
-            throw HKError("Выбери запись или файл в меню песни")
-        }
-        try await keep(track, recording: recording)
     }
 
     nonisolated static func matchesRecording(_ original: Track, _ candidate: Track) -> Bool {
@@ -232,34 +239,62 @@ final class Downloads {
     }
 
     private func store(_ remote: EmbeddedAudioResolver.AudioAddress, for track: Track) async throws {
-        if remote.hls {
-            try await downloadHLS(remote.url, track: track)
-        } else {
-            var handoff = UIBackgroundTaskIdentifier.invalid
-            func endHandoff() {
-                guard handoff != .invalid else { return }
-                UIApplication.shared.endBackgroundTask(handoff)
-                handoff = .invalid
+        if remote.hls { return try await saveStream(remote.url, for: track) }
+        do {
+            try await storeFile(remote, for: track)
+        } catch {
+            // YouTube cuts some files off, on screen and in the background alike
+            guard let stream = remote.stream, !(error is CancellationError), !SongLoader.isLimited(error) else { throw error }
+            percentages[track.id] = nil
+            running.insert(track.id)
+            try await saveStream(stream, for: track)
+        }
+    }
+
+    private func saveStream(_ url: URL, for track: Track) async throws {
+        // a song takes a few seconds, so it is finished even if the app is left meanwhile
+        var allowance = UIBackgroundTaskIdentifier.invalid
+        func end() {
+            guard allowance != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(allowance)
+            allowance = .invalid
+        }
+        allowance = UIApplication.shared.beginBackgroundTask(withName: "Save offline audio") { end() }
+        defer { end() }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let format: String
+        do {
+            format = try await PlaylistDownload.fetch(url, to: temp) { done, total in
+                await self.updateProgress(track.id, bytes: Int64(done), total: Int64(total))
             }
-            defer { endHandoff() }
-            if track.isYouTube, UIApplication.shared.applicationState == .active {
-                handoff = UIApplication.shared.beginBackgroundTask(withName: "Hand off offline audio") { endHandoff() }
-                do {
-                    if try await saveInForeground(remote, track: track) { return }
-                } catch let error as HKError where error.message.contains("403") && remote.stream != nil {
-                    return try await downloadHLS(remote.streamed.url, track: track)
-                }
-            }
-            let job = FileJob(track: track, format: remote.format ?? "m4a")
-            let metadata = try JSONEncoder().encode(job)
-            let task = fileSession.downloadTask(with: remote.url)
-            task.priority = URLSessionTask.highPriority
-            task.taskDescription = String(decoding: metadata, as: UTF8.self)
-            try await withCheckedThrowingContinuation { continuation in
-                fileWaiters[task.taskIdentifier] = continuation
-                task.resume()
-                endHandoff()
-            }
+        } catch is PlaylistDownload.Unsupported {
+            return try await downloadHLS(url, track: track)
+        }
+        try await saveFile(temp, for: track, format: format, move: true)
+    }
+
+    private func storeFile(_ remote: EmbeddedAudioResolver.AudioAddress, for track: Track) async throws {
+        var handoff = UIBackgroundTaskIdentifier.invalid
+        func endHandoff() {
+            guard handoff != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(handoff)
+            handoff = .invalid
+        }
+        defer { endHandoff() }
+        if track.isYouTube, UIApplication.shared.applicationState == .active {
+            handoff = UIApplication.shared.beginBackgroundTask(withName: "Hand off offline audio") { endHandoff() }
+            if try await saveInForeground(remote, track: track) { return }
+        }
+        let job = FileJob(track: track, format: remote.format ?? "m4a")
+        let metadata = try JSONEncoder().encode(job)
+        let task = fileSession.downloadTask(with: remote.url)
+        task.priority = URLSessionTask.highPriority
+        task.taskDescription = String(decoding: metadata, as: UTF8.self)
+        try await withCheckedThrowingContinuation { continuation in
+            fileWaiters[task.taskIdentifier] = continuation
+            task.resume()
+            endHandoff()
         }
     }
 
