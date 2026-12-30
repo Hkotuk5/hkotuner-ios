@@ -616,19 +616,28 @@ final class Player {
 
     // MARK: calls and headphones
 
+    func interruption(began: Bool, resumes: Bool = false) {
+        if began {
+            // YouTube's page sounds in a process of its own, and starting it interrupts
+            // the app: pausing here would silence the very song that is starting.
+            // A real call pauses the page without our help.
+            guard kind != .page else { return }
+            let was = wanted
+            if was { pause() }
+            interrupted = was
+        } else {
+            if interrupted, resumes { resume() }
+            interrupted = false
+        }
+    }
+
     private func watchAudioSession() {
         let center = NotificationCenter.default
         center.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main).sink { [weak self] note in
             guard let self, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
-            if AVAudioSession.InterruptionType(rawValue: raw) == .began {
-                let was = self.wanted
-                if was { self.pause() }
-                self.interrupted = was
-            } else {
-                let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                if self.interrupted, AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) { self.resume() }
-                self.interrupted = false
-            }
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            self.interruption(began: AVAudioSession.InterruptionType(rawValue: raw) == .began,
+                              resumes: AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume))
         }.store(in: &bag)
         center.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main).sink { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,

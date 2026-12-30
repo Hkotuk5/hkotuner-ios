@@ -43,3 +43,24 @@ final class PageAsksTests: XCTestCase {
         XCTAssertTrue(player.isLoading)
     }
 }
+
+/// Starting YouTube's page interrupts the app's own sound: the page must go on
+@MainActor
+final class PageInterruptionTests: XCTestCase {
+    func testThePageIsNotSilencedByItsOwnStart() {
+        let before = UserDefaults.standard.object(forKey: "web.mode")
+        UserDefaults.standard.set("always", forKey: "web.mode")
+        let player = Player.shared
+        player.autoContinue = false
+        defer {
+            player.pause()
+            player.clearUpcoming()
+            UserDefaults.standard.set(before, forKey: "web.mode")
+        }
+        player.play([.youtube(id: "interrupt01", title: "Test", artist: "Test")])
+        XCTAssertEqual(player.kind, .page)
+        player.interruption(began: true)
+        XCTAssertEqual(player.kind, .page)
+        XCTAssertTrue(player.isLoading)
+    }
+}
