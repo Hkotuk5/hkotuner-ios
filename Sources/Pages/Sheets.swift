@@ -127,12 +127,15 @@ struct LinkSheet: View {
 }
 
 /// When YouTube does not give a song for keeping: another recording of it from
-/// SoundCloud, or a file. It then plays under the same song.
+/// YouTube or SoundCloud, or a file. It then plays under the same song.
 struct SourcePicker: View {
     let track: Track
     @State private var query = ""
     @State private var asked = ""
     @State private var recordings: [Track]?
+    /// recordings that turned out not to be given either, and why
+    @State private var refused: [String: String] = [:]
+    @State private var fileError: String?
     @State private var error: String?
     @State private var choosing = false
     @State private var saving = false
@@ -143,10 +146,11 @@ struct SourcePicker: View {
             SettingsList(title: "Скачать песню", mini: false) {
                 Section {
                     Button { choosing = true } label: { Label("Выбрать аудиофайл", systemImage: "folder") }
+                    if let fileError { Text(fileError).foregroundStyle(Theme.muted) }
                 } footer: {
                     Text("Выбранная запись будет играть без интернета вместо этой песни.")
                 }
-                Section("SoundCloud") {
+                Section {
                     TextField("Исполнитель и название", text: $query).submitLabel(.search).onSubmit { asked = query }
                     if let error {
                         Text(error).foregroundStyle(Theme.muted)
@@ -154,17 +158,23 @@ struct SourcePicker: View {
                     } else if let recordings {
                         if recordings.isEmpty { Text("Записей не нашлось").foregroundStyle(Theme.muted) }
                         ForEach(recordings) { recording in
-                            Button { save { try await Downloads.shared.keep(track, recording: recording) } } label: {
+                            Button { save(recording) } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(recording.title).foregroundStyle(Theme.ink)
-                                    Text([recording.artist, recording.durationText].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    Text([recording.artist, recording.durationText, recording.isYouTube ? "YouTube" : "SoundCloud"].filter { !$0.isEmpty }.joined(separator: " · "))
                                         .font(.subheadline).foregroundStyle(Theme.muted)
+                                    if let why = refused[recording.id] {
+                                        Text(why).font(.footnote).foregroundStyle(Theme.muted)
+                                    }
                                 }
+                                .opacity(refused[recording.id] == nil ? 1 : 0.5)
                             }
                         }
                     } else {
                         ProgressView()
                     }
+                } header: { Text("Другие записи") } footer: {
+                    Text(track.durationText.isEmpty ? "" : "Песня длится \(track.durationText). Сначала показаны записи такой же длины.")
                 }
             }
             .disabled(saving)
@@ -185,9 +195,21 @@ struct SourcePicker: View {
         recordings = nil
         error = nil
         do {
-            let found = try await EmbeddedAudioResolver.searchSoundCloud(asked)
-            if !Task.isCancelled { recordings = found }
+            async let videos = EmbeddedAudioResolver.searchYouTube(asked)
+            async let sounds = EmbeddedAudioResolver.searchSoundCloud(asked)
+            let uploads = try? await videos
+            var found = uploads ?? []
+            // one of the two is enough
+            do { found += try await sounds } catch { if uploads == nil { throw error } }
+            if !Task.isCancelled { recordings = Downloads.choices(for: track, among: found) }
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+
+    private func save(_ recording: Track) {
+        save {
+            do { try await Downloads.shared.keep(track, recording: recording) }
+            catch { refused[recording.id] = error.localizedDescription; throw CancellationError() }
+        }
     }
 
     private func save(_ work: @escaping @MainActor () async throws -> Void) {
@@ -198,7 +220,8 @@ struct SourcePicker: View {
                 try await work()
                 Player.shared.message = "Скачано: \(track.title)"
                 dismiss()
-            } catch { self.error = error.localizedDescription }
+            } catch is CancellationError {
+            } catch { fileError = error.localizedDescription }
         }
     }
 }

@@ -189,7 +189,7 @@ final class Downloads {
     }
 
     func keep(_ track: Track, recording: Track) async throws {
-        guard recording.isSoundCloud else { throw HKError("Выбери запись SoundCloud") }
+        guard recording.isSoundCloud || recording.isYouTube else { throw HKError("Выбери другую запись") }
         guard source(for: track) == nil else { return }
         guard running.insert(track.id).inserted else { throw HKError("Песня уже скачивается") }
         defer { running.remove(track.id) }
@@ -216,6 +216,14 @@ final class Downloads {
             guard matches.count == 1, let recording = matches.first else { throw error }
             try await keep(track, recording: recording)
         }
+    }
+
+    /// other recordings to choose from: the closest in length first, half-minute previews left out
+    nonisolated static func choices(for track: Track, among found: [Track]) -> [Track] {
+        let length = track.duration ?? 0
+        func distance(_ other: Track) -> Double { length > 0 ? other.duration.map { abs($0 - length) } ?? .infinity : 0 }
+        return found.filter { $0.id != track.id && !(length > 45 && ($0.duration ?? length) < 32) }
+            .enumerated().sorted { (distance($0.element), $0.offset) < (distance($1.element), $1.offset) }.map(\.element)
     }
 
     nonisolated static func matchesRecording(_ original: Track, _ candidate: Track) -> Bool {

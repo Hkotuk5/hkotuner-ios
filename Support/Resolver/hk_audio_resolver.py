@@ -154,6 +154,21 @@ def search_soundcloud(query):
     return tracks
 
 
+def search_youtube(query):
+    phrase = query.strip()[:200]
+    if not phrase:
+        return []
+    return [{
+        "id": f"yt:{item['id']}",
+        "source": "youtube",
+        "title": item["title"],
+        "artist": (item.get("channel") or "YouTube").removesuffix(" - Topic"),
+        "url": f"https://www.youtube.com/watch?v={item['id']}",
+        "duration": item["duration"],
+    } for item in extract(f"ytsearch12:{phrase}", flat=True).get("entries", [])
+        if item and item.get("id") and item.get("title") and item.get("duration")]
+
+
 def request(raw):
     try:
         payload = json.loads(raw)
@@ -162,6 +177,8 @@ def request(raw):
                                quality=int(payload.get("quality", 0)))
         elif payload["operation"] == "search":
             response = {"tracks": search_soundcloud(payload["value"])}
+        elif payload["operation"] == "search_youtube":
+            response = {"tracks": search_youtube(payload["value"])}
         elif payload["operation"] == "warm":
             # The first song must not wait for the modules to load.
             with YoutubeDL({"quiet": True, "logger": ResolverLog(), "cachedir": False}) as resolver:

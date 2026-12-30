@@ -13,6 +13,11 @@ enum EmbeddedAudioResolver {
         return tracks.filter { $0.isSoundCloud && known.insert($0.id).inserted }
     }
 
+    /// every upload of a song, not only the official ones YouTube Music lists
+    static func searchYouTube(_ query: String) async throws -> [Track] {
+        (try await request("search_youtube", query, provider: "YouTube").tracks ?? []).filter(\.isYouTube)
+    }
+
     struct AudioAddress: Sendable {
         let url: URL
         let format: String?
@@ -128,6 +133,7 @@ enum EmbeddedAudioResolver {
         case "runtime_error": throw HKError("Ошибка встроенного модуля аудио")
         default:
             let reason = response.reason ?? ""
+            if reason.contains("DRM") { throw HKError("\(provider) не разрешает скачать эту запись: она защищена") }
             throw HKError("\(provider) не отдаёт эту песню" + (reason.isEmpty ? "" : ": \(reason)"))
         }
     }
