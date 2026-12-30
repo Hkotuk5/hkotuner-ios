@@ -43,6 +43,10 @@ final class WebPlayer: NSObject {
     private var sawVideo = false
     private var started = false
     private var watchdog: Task<Void, Never>?
+    /// the listener has just been on the page
+    var answered = false
+    /// what the page's player says about itself, for a report of a silent song
+    private var code = ""
 
     // MARK: playing
 
@@ -55,20 +59,36 @@ final class WebPlayer: NSObject {
         expected = videoId
         sawVideo = false
         started = false
+        code = ""
         let seek = start.map { String(format: "%.2f", max(0, $0)) } ?? "null"
+        watch(videoId)
+        guard answered else { return load(videoId, seek: seek) }
+        answered = false
+        // what the listener has just confirmed may be forgotten by a fresh page
+        webView.evaluateJavaScript("window.__hk ? window.__hk.goOn('\(videoId)', \(seek)) : false") { [weak self] kept, _ in
+            guard let self, self.expected == videoId, kept as? Bool != true else { return }
+            self.load(videoId, seek: seek)
+        }
+    }
+
+    private func load(_ videoId: String, seek: String) {
         let setup = "window.__hkInit = {expected: '\(videoId)', want: true, seekTo: \(seek)};"
         let scripts = webView.configuration.userContentController
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: setup + Self.pageScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         webView.load(URLRequest(url: Self.pageURL(videoId, site: Self.site)))
+    }
 
+    private func watch(_ videoId: String) {
         watchdog?.cancel()
         watchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            try? await Task.sleep(for: .seconds(12))
+            // the player is there, only slow
+            if self?.sawVideo == true, !Task.isCancelled { try? await Task.sleep(for: .seconds(10)) }
             guard let self, !Task.isCancelled, self.expected == videoId, !self.started else { return }
             self.onError?(self.sawVideo
-                ? "Плеер YouTube не начал играть. Открой его (Настройки → Плеер YouTube) — возможно, там нужно войти или что-то подтвердить."
-                : "Страница YouTube не открылась. Открой плеер (Настройки → Плеер YouTube) и посмотри, что там.")
+                ? "Плеер YouTube открылся, но не заиграл (\(self.code)). Открой его страницу и нажми play там."
+                : "Страница YouTube не открылась. Открой её и посмотри, что там.")
         }
     }
 
@@ -123,7 +143,16 @@ final class WebPlayer: NSObject {
         webView.alpha = 1
         webView.isUserInteractionEnabled = true
         host.addSubview(webView)
+        // here the listener presses play, not the app
+        run("if (window.__hk) { window.__hk.free = true; }")
         if webView.url == nil { webView.load(URLRequest(url: Self.homeURL(site: Self.site))) }
+    }
+
+    /// the page goes behind the app again, silent until a song wants it
+    func leave() {
+        park()
+        guard expected == nil else { return }
+        run("if (window.__hk) { window.__hk.free = false; window.__hk.want = false; } var v = document.querySelector('video'); if (v) { v.pause(); }")
     }
 
     func reloadHome() {
@@ -203,6 +232,7 @@ final class WebPlayer: NSObject {
         case "state":
             guard message["found"] as? Bool == true else { return }
             sawVideo = true
+            code = message["code"] as? String ?? ""
             let state = State(
                 time: (message["time"] as? NSNumber)?.doubleValue ?? 0,
                 duration: (message["duration"] as? NSNumber)?.doubleValue ?? 0,
@@ -221,11 +251,14 @@ final class WebPlayer: NSObject {
         case "refused":
             guard !started else { return }
             let reason = message["reason"] as? String ?? ""
-            if message["status"] as? String == "LOGIN_REQUIRED" {
+            switch message["status"] as? String {
+            case "LOGIN_REQUIRED":
                 asks(reason.lowercased().contains("your age") || reason.lowercased().contains("возраст")
-                    ? "YouTube отдаёт эту песню только после подтверждения возраста. Войди в свой аккаунт на его странице, и она включится."
+                    ? "YouTube отдаёт эту песню только после подтверждения возраста. Войди на его странице. Если уже вошёл, YouTube ждёт подтверждения возраста в самом аккаунте."
                     : "YouTube просит войти в аккаунт на его странице. После этого песня включится.")
-            } else {
+            case "CONTENT_CHECK_REQUIRED", "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED":
+                asks("YouTube просит подтвердить на его странице" + (reason.isEmpty ? "." : ": \(reason)"))
+            default:
                 onError?("YouTube не отдаёт эту песню" + (reason.isEmpty ? "" : ": \(reason)"))
             }
         case "error":
@@ -259,6 +292,21 @@ final class WebPlayer: NSObject {
         v.addEventListener('ended', function () { if (!isAd()) { finish('ended'); } });
         v.addEventListener('error', function () { post({ type: 'error', code: v.error ? v.error.code : 0 }); });
       }
+      function player() { return document.getElementById('movie_player'); }
+      function status() { try { return player().getPlayerResponse().playabilityStatus || {}; } catch (e) { return {}; } }
+      // m.youtube.com starts songs without sound on a phone
+      function unmute(v) {
+        if (!v.muted) { return; }
+        v.muted = false;
+        try { player().unMute(); } catch (e) {}
+      }
+      hk.goOn = function (id, seek) {
+        if (currentId() !== id || status().status !== 'OK' || !video()) { return false; }
+        hk.expected = id; hk.seekTo = seek; hk.want = true; hk.free = false;
+        hk.endedSent = false; hk.started = false; hk.refusedSent = false;
+        update(true);
+        return true;
+      };
       function update(allowAutoplay) {
         var id = currentId();
         if (hk.expected && id && id !== hk.expected) {
@@ -279,18 +327,18 @@ final class WebPlayer: NSObject {
         if (allowAutoplay && hk.want && v.paused && !hk.endedSent && !hk.started && !document.hidden) {
           v.play().catch(function () {});
         }
-        if (!hk.want && !v.paused) { v.pause(); }
+        if (!hk.want && !hk.free && !v.paused) { v.pause(); }
+        if (hk.want) { unmute(v); }
         if (!v.paused && !ad && v.currentTime > 0) { hk.started = true; }
         if (!hk.started && !hk.refusedSent && id === hk.expected) {
-          try {
-            var said = document.getElementById('movie_player').getPlayerResponse().playabilityStatus;
-            if (said && said.status && said.status !== 'OK') {
-              hk.refusedSent = true;
-              post({ type: 'refused', status: said.status, reason: said.reason || '' });
-            }
-          } catch (e) {}
+          var said = status();
+          if (said.status && said.status !== 'OK') {
+            hk.refusedSent = true;
+            post({ type: 'refused', status: said.status, reason: said.reason || '' });
+          }
         }
-        post({ type: 'state', found: true, time: v.currentTime || 0, duration: duration, paused: v.paused, ad: ad });
+        post({ type: 'state', found: true, time: v.currentTime || 0, duration: duration, paused: v.paused, ad: ad,
+          code: [status().status || '?', v.readyState, v.paused ? 'paused' : 'on', document.hidden ? 'hidden' : 'seen', v.error ? v.error.code : 0].join(' ') });
       }
       hk.reportState = function () { update(false); };
       setInterval(function () { update(true); }, 500);
@@ -351,6 +399,6 @@ struct WebPlayerScreen: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {}
 
     static func dismantleUIView(_ view: UIView, coordinator: ()) {
-        WebPlayer.shared.park()
+        WebPlayer.shared.leave()
     }
 }

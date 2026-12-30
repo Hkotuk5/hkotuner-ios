@@ -128,7 +128,7 @@ struct Toast: View {
             if let text = player.message {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(text)
-                        .font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(5)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(7)
                     if player.pageAsks == text {
                         Button("Открыть страницу YouTube") { player.message = nil; Router.shared.open(.youtubePage) }
                             .font(.subheadline.weight(.semibold)).tint(Theme.accent).frame(minHeight: 32)

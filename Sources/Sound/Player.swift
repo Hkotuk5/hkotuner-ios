@@ -426,7 +426,9 @@ final class Player {
         resumeAt = at
         // a broken cached copy would fail again next time
         if let id = track.videoId, !AudioCache.isOffline(id) { try? FileManager.default.removeItem(at: AudioCache.cacheFile(id)) }
-        if wasPage, !(refusal is AgeCheckError) { pageBrokenUntil = Date().addingTimeInterval(10 * 60) }
+        // only the page can play this song: say what it said, and show the way there
+        if wasPage, refusal is AgeCheckError { return pageWaits(reason) }
+        if wasPage { pageBrokenUntil = Date().addingTimeInterval(10 * 60) }
         // a broken stream gets a fresh address and goes on from the same place
         if refusal == nil, retried?.id != track.id || at > (retried?.at ?? 0) + 20 {
             retried = (track.id, at)
@@ -456,7 +458,9 @@ final class Player {
 
     func pageAnswered() {
         pageBrokenUntil = .distantPast
-        if pageAsks != nil { load(at: resumeAt) }
+        guard pageAsks != nil else { return }
+        WebPlayer.shared.answered = true
+        load(at: resumeAt)
     }
 
     private func failed(_ track: Track, _ error: Error) {
